@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import MetaStageEvents from "./MetaStageEvents";
 
 export default function MetaAdsCard({
   clientId,
@@ -154,6 +155,7 @@ export default function MetaAdsCard({
               Disconnect
             </button>
           </div>
+          <MetaStageEvents clientId={clientId} />
         </div>
       )}
     </div>
