@@ -6,10 +6,12 @@ export default function GoogleAccountCard({
   connected,
   googleEmail,
   canWrite,
+  canAds = true,
 }: {
   connected: boolean;
   googleEmail: string | null;
   canWrite: boolean; // granted the read/write sheets scope — status write-back needs it
+  canAds?: boolean; // granted the Google Ads scope — client Ads tabs need it (lib/google-ads.ts)
 }) {
   function disconnect() {
     if (!confirm("Disconnect the Google account? Every client's leads will stop loading until you reconnect.")) return;
@@ -18,6 +20,18 @@ export default function GoogleAccountCard({
 
   return (
     <div className="space-y-3">
+    {connected && canWrite && !canAds && (
+      <div className="rounded-2xl p-4 flex items-center justify-between flex-wrap gap-3" style={{ background: "var(--tag-amber-bg)", color: "var(--tag-amber-fg)" }}>
+        <p className="text-sm font-semibold flex items-center gap-2">
+          <span className="material-symbols-outlined text-[18px]">warning</span>
+          Reconnect Google to turn on Google Ads — clients&apos; Google Ads accounts can&apos;t be connected until you do.
+        </p>
+        <a href="/api/google/connect" className="btn-gradient flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold">
+          <span className="material-symbols-outlined text-[18px]">sync</span>
+          Reconnect Google
+        </a>
+      </div>
+    )}
     {connected && !canWrite && (
       <div className="rounded-2xl p-4 flex items-center justify-between flex-wrap gap-3" style={{ background: "var(--tag-amber-bg)", color: "var(--tag-amber-fg)" }}>
         <p className="text-sm font-semibold flex items-center gap-2">

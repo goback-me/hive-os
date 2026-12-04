@@ -1,7 +1,8 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { liveAtSql, milestoneSql, quoteAtSql, wonAtSql } from "./milestones";
-import { getMetaAllCampaigns } from "./meta-ads";
+import { getMetaAllCampaigns, metaDays } from "./meta-ads";
+import { googleCampaignSpend, isGoogleCampaignId } from "./google-ads";
 import { archivedCampaignSpend, archivedThrough, clampRange, counted, getReportingScope, type Range, type ScopeCampaign } from "./reporting-scope";
 import type { ReportVisibility } from "./report-visibility";
 import type { ClientTypeValue } from "./client-terms";
@@ -109,23 +110,28 @@ export async function getAdsReport(clientId: string, requested: Range, viewer: {
 
   // Spend per campaign for the period — Meta's live numbers, else the saved
   // Meta history (disconnected / Meta failing), else the manual rows
-  // (all-time, no dates).
+  // (all-time, no dates). Google Ads campaigns add their synced spend.
   let source: AdsReport["source"] = "manual";
   let archived = false;
   let campaigns: (ScopeCampaign & { spend: number })[] = scope.manual.map((c) => ({ ...c, spend: scope.manualSpend.get(c.id) ?? 0 }));
   if (scope.source === "meta") {
-    let spend: Map<string, number> | null = null;
-    if (!scope.archived && client?.metaAdAccountId && client.metaAccessToken) {
+    const hasMeta = scope.campaigns.some((c) => !isGoogleCampaignId(c.id));
+    let spend: Map<string, number> | null = hasMeta ? null : new Map<string, number>();
+    if (hasMeta && !scope.archived && client?.metaAdAccountId && client.metaAccessToken) {
       const meta = await getMetaAllCampaigns(client.metaAdAccountId, client.metaAccessToken, empty ? undefined : range).catch(() => null);
       if (meta) spend = new Map(meta.map((c) => [c.id, c.spend]));
     }
-    if (!spend) {
+    if (!spend && hasMeta) {
       const saved = await archivedCampaignSpend(clientId, range);
       if (saved) {
         spend = new Map<string, number>();
         for (const s of saved) spend.set(s.campaignId, (spend.get(s.campaignId) ?? 0) + s.spend);
         archived = true;
       }
+    }
+    if (spend && !empty && scope.campaigns.some((c) => isGoogleCampaignId(c.id))) {
+      const { since, until } = metaDays(range);
+      for (const g of await googleCampaignSpend(clientId, since, until)) spend.set(g.campaignId, (spend.get(g.campaignId) ?? 0) + g.spend);
     }
     if (spend) {
       source = "meta";

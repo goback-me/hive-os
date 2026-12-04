@@ -9,6 +9,8 @@ const SCOPES = [
   SHEETS_WRITE_SCOPE,
   "https://www.googleapis.com/auth/drive.readonly",
   "https://www.googleapis.com/auth/userinfo.email",
+  // Google Ads (lib/google-ads.ts) — read-only use, but Google has one scope for it.
+  "https://www.googleapis.com/auth/adwords",
 ].join(" ");
 
 function requireEnv(name: string): string {

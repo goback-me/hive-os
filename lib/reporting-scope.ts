@@ -2,6 +2,7 @@ import { prisma } from "./prisma";
 import { sydneyDay } from "./sheet-parse";
 import { sheetTabs } from "./sheet-tabs";
 import { getCachedCampaignInsights, getCachedMetaCampaignList, getMetaCampaignInsights, getMetaCampaignList, metaDays, type MetaCampaignInfo } from "./meta-ads";
+import { googleCampaignList, googleCampaignSpend, googleDailySpend, isGoogleCampaignId } from "./google-ads";
 
 // What counts in a client's reports: only leads, sales and spend on/after
 // Client.startDate (their onboarding date), and only spend from "our"
@@ -15,7 +16,7 @@ import { getCachedCampaignInsights, getCachedMetaCampaignList, getMetaCampaignIn
 export type Range = { from?: Date; to?: Date }; // `to` exclusive
 
 export type ScopeCampaign = {
-  id: string; // Meta campaign id, or AdCampaign id for manually tracked ones
+  id: string; // Meta campaign id, "gads:<id>" for Google Ads, or AdCampaign id for manually tracked ones
   name: string;
   status: string;
   startedAt: string | null;
@@ -35,12 +36,14 @@ export type ReportingScope = {
   // Narrowed to one sheet tab: only its leads, and spend from its campaigns.
   tab: string | null;
   startDate: Date | null;
-  source: "meta" | "manual"; // where `campaigns` came from
+  // where `campaigns` came from: "meta" = the ad platforms (Meta and/or
+  // Google Ads — the value predates Google and is stored in KPIs), else manual.
+  source: "meta" | "manual";
   // Meta campaigns from the saved history (lib/meta-archive.ts) — Meta is
   // disconnected, or its live list failed. Spend then comes from there too.
   archived: boolean;
   includedCampaignIds: string[];
-  campaigns: ScopeCampaign[]; // Meta's list when connected, else the saved Meta list, else the manual rows
+  campaigns: ScopeCampaign[]; // Meta's list when connected (else the saved Meta list) plus Google Ads', else the manual rows
   manual: ScopeCampaign[]; // manual rows — the spend fallback if a Meta call fails
   manualSpend: Map<string, number>; // AdCampaign id → all-time spend
   metaError: string | null;
@@ -93,6 +96,10 @@ export async function getReportingScope(clientId: string, { cached = true, tab =
       archived = true;
     }
   }
+
+  // Google Ads campaigns (synced into the DB, lib/google-ads.ts) sit alongside Meta's.
+  const google = toEntries(await googleCampaignList(clientId));
+  if (google.length) campaigns = [...(campaigns ?? []), ...google];
 
   // Each campaign's tab: the coach's pick, else where most of its leads are.
   if (tabs.length) {
@@ -199,6 +206,32 @@ async function metaCreds(clientId: string) {
   return c?.metaAdAccountId && c.metaAccessToken ? { account: c.metaAdAccountId, token: c.metaAccessToken } : null;
 }
 
+// Per-campaign spend from the ad platforms for a range: Meta (live, else its
+// saved history) plus Google Ads (synced rows). null = the scope has Meta
+// campaigns but no Meta spend could be had — callers fall back as before.
+export async function platformCampaignSpend(scope: ReportingScope, r: Range, { cached = true, strict = false }: Opts & { strict?: boolean } = {}) {
+  const hasMeta = scope.campaigns.some((c) => !isGoogleCampaignId(c.id));
+  const hasGoogle = scope.campaigns.some((c) => isGoogleCampaignId(c.id));
+  let meta: { campaignId: string; campaignName: string; spend: number }[] | null = null;
+  if (hasMeta) {
+    if (!scope.archived) {
+      const creds = await metaCreds(scope.clientId);
+      try {
+        if (!creds) throw new Error("Meta disconnected");
+        meta = await (cached ? getCachedCampaignInsights : getMetaCampaignInsights)(creds.account, creds.token, r);
+      } catch (e) {
+        if (strict) throw e; // expired token etc. — fall back like before
+      }
+    }
+    // Disconnected, or the live call failed: the saved Meta history.
+    meta ??= await archivedCampaignSpend(scope.clientId, r);
+    if (!meta) return null;
+  }
+  const { since, until } = metaDays(r);
+  const google = hasGoogle ? await googleCampaignSpend(scope.clientId, since, until) : [];
+  return [...(meta ?? []), ...google];
+}
+
 export type ScopedSpend = {
   // meta = live per-campaign Meta spend for the range; daily = AdSpendDaily
   // rows (dated, but not per campaign); manual = AdCampaign totals, which have
@@ -217,18 +250,8 @@ export async function scopedSpend(scope: ReportingScope, range: Range, { cached 
 
   if (scope.source === "meta") {
     if (isEmpty(r)) return { source: "meta", total: 0, byName: new Map() };
-    if (!scope.archived) {
-      const creds = await metaCreds(scope.clientId);
-      try {
-        if (!creds) throw new Error("Meta disconnected");
-        return sumIncluded(scope, await (cached ? getCachedCampaignInsights : getMetaCampaignInsights)(creds.account, creds.token, r));
-      } catch (e) {
-        if (strict) throw e; // expired token etc. — fall back like before
-      }
-    }
-    // Disconnected, or the live call failed: the saved Meta history.
-    const saved = await archivedCampaignSpend(scope.clientId, r);
-    if (saved) return sumIncluded(scope, saved);
+    const rows = await platformCampaignSpend(scope, r, { cached, strict });
+    if (rows) return sumIncluded(scope, rows);
   }
 
   const daily = await prisma.adSpendDaily.aggregate({
@@ -258,25 +281,33 @@ export async function dailySpend(scope: ReportingScope, range: Range, { cached =
 
   if (scope.source === "meta") {
     const included = new Set(scope.includedCampaignIds);
-    const creds = scope.archived ? null : await metaCreds(scope.clientId);
+    const { since, until } = metaDays(r);
+    const hasMeta = scope.campaigns.some((c) => !isGoogleCampaignId(c.id));
+    let metaDone = !hasMeta;
+    const creds = !hasMeta || scope.archived ? null : await metaCreds(scope.clientId);
     if (creds) {
       try {
         const rows = await (cached ? getCachedCampaignInsights : getMetaCampaignInsights)(creds.account, creds.token, r, true);
         for (const row of rows) if (included.has(row.campaignId) && row.date) add(row.date, row.spend);
-        return { source: "meta", days };
+        metaDone = true;
       } catch {
         // fall through to the saved history, then the stored sources
       }
     }
-    if (await prisma.metaAdInsight.findFirst({ where: { clientId: scope.clientId }, select: { id: true } })) {
-      const { since, until } = metaDays(r);
+    if (!metaDone && (await prisma.metaAdInsight.findFirst({ where: { clientId: scope.clientId }, select: { id: true } }))) {
       const saved = await prisma.metaAdInsight.findMany({
         where: { clientId: scope.clientId, date: { ...(since ? { gte: since } : {}), ...(until ? { lte: until } : {}) } },
         select: { campaignId: true, date: true, spend: true },
       });
       for (const row of saved) if (included.has(row.campaignId)) add(row.date, Number(row.spend));
+      metaDone = true;
+    }
+    if (metaDone) {
+      if (scope.campaigns.some((c) => isGoogleCampaignId(c.id)))
+        for (const row of await googleDailySpend(scope.clientId, since, until)) if (included.has(row.campaignId)) add(row.date, row.spend);
       return { source: "meta", days };
     }
+    days.clear();
   }
 
   const rows = await prisma.adSpendDaily.findMany({

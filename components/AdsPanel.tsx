@@ -193,7 +193,12 @@ export default function AdsPanel({ clientId, isCoach, onSetReporting, onSetTab, 
                   {data.campaigns.map((c) => (
                     <label key={c.id} className="flex items-center gap-3 py-1.5 cursor-pointer" style={{ borderBottom: "1px solid var(--border)" }}>
                       <input type="checkbox" checked={c.included} onChange={() => toggle(c)} className="w-4 h-4 accent-[var(--primary)]" />
-                      <span className="text-sm flex-1 truncate" style={{ color: "var(--text-primary)", opacity: tab && c.tab !== tab ? 0.5 : 1 }}>{c.name}</span>
+                      <span className="text-sm flex-1 truncate" style={{ color: "var(--text-primary)", opacity: tab && c.tab !== tab ? 0.5 : 1 }}>
+                        {c.id.startsWith("gads:") && (
+                          <span className="mr-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase" style={{ background: "var(--surface-hover)", color: "var(--text-secondary)" }}>Google</span>
+                        )}
+                        {c.name}
+                      </span>
                       {data.tabs.length > 1 && (
                         <select
                           value={c.tab ?? ""}
@@ -217,7 +222,7 @@ export default function AdsPanel({ clientId, isCoach, onSetReporting, onSetTab, 
                       </span>
                     </label>
                   ))}
-                  {data.campaigns.length === 0 && <p className="text-xs" style={{ color: "var(--text-muted)" }}>No campaigns yet — connect Meta below.</p>}
+                  {data.campaigns.length === 0 && <p className="text-xs" style={{ color: "var(--text-muted)" }}>No campaigns yet — connect Meta or Google Ads below.</p>}
                 </div>
               )}
             </div>
