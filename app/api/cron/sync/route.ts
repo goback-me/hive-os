@@ -55,7 +55,7 @@ export async function GET(req: NextRequest) {
   // hourly per client — reports read these synced rows.
   const googleAds: { client: string; rows?: number; error?: string }[] = [];
   if (googleAdsConfigured()) {
-    const gClients = await prisma.client.findMany({ where: { googleAdsCustomerId: { not: null }, archivedAt: null }, select: { id: true, slug: true } });
+    const gClients = await prisma.client.findMany({ where: { googleAdsMode: "api", googleAdsCustomerId: { not: null }, archivedAt: null }, select: { id: true, slug: true } });
     for (const c of gClients) {
       try {
         const r = await syncGoogleAds(c.id, { minHours: 1 });

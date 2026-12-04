@@ -19,6 +19,9 @@ import type { ClientTypeValue } from "./client-terms";
 export type CampaignRow = {
   name: string;
   status: string | null; // "Active" / "Paused" from Meta; null for a non-ad source
+  // Which ad platform the spend is from — campaigns sharing a name on both
+  // platforms are one row (leads are matched by name), marked "Meta + Google".
+  platform?: "Meta" | "Google" | "Meta + Google" | null;
   spend: number | null;
   leads: number;
   liveTransfers: number;
@@ -43,6 +46,9 @@ export type AdsReport = {
   tabs: string[]; // the client's sheet tabs when there's more than one
   tab: string | null; // the tab this report is narrowed to
   cards: { spend: number | null; leads: number; costPerLead: number | null; quotes: number; sales: number };
+  // The cards' spend split by ad platform (counted campaigns only); null =
+  // not ad-platform spend, or cost hidden from this viewer.
+  spendByPlatform: { meta: number; google: number } | null;
   rows: CampaignRow[];
   totals: CampaignRow;
   campaigns: (ScopeCampaign & { spend: number })[] | null; // coach only — every campaign, for the include/exclude ticks
@@ -157,10 +163,23 @@ export async function getAdsReport(clientId: string, requested: Range, viewer: {
   const known = new Set(campaigns.filter((c) => !scope.tab || c.tab === scope.tab || !c.included).map((c) => key(c.name)));
 
   const rows: CampaignRow[] = [];
+  // One row per campaign name — leads are matched by name, so two campaigns
+  // with the same name (e.g. one on Meta, one on Google) share their leads
+  // and add up their spend instead of counting the leads twice.
+  const grouped = new Map<string, { name: string; spend: number; statuses: string[]; meta: boolean; google: boolean }>();
   for (const c of campaigns.filter((x) => counted(scope, x))) {
-    const a = byName.get(key(c.name));
-    if (!c.spend && !a) continue; // nothing in this period
-    rows.push(row(c.name, source === "meta" ? statusLabel(c.status) : null, c.spend, a));
+    const g = grouped.get(key(c.name)) ?? { name: c.name, spend: 0, statuses: [], meta: false, google: false };
+    g.spend += c.spend;
+    g.statuses.push(c.status);
+    if (source === "meta") isGoogleCampaignId(c.id) ? (g.google = true) : (g.meta = true);
+    grouped.set(key(c.name), g);
+  }
+  for (const g of Array.from(grouped.values())) {
+    const a = byName.get(key(g.name));
+    if (!g.spend && !a) continue; // nothing in this period
+    const status = source === "meta" ? statusLabel(g.statuses.includes("ACTIVE") ? "ACTIVE" : g.statuses[0]) : null;
+    const platform = g.meta && g.google ? "Meta + Google" : g.google ? "Google" : g.meta ? "Meta" : null;
+    rows.push({ ...row(g.name, status, g.spend, a), platform });
   }
   // Lead sources with no campaign in the ad account (incl. blanks).
   for (const a of activity) {
@@ -201,6 +220,12 @@ export async function getAdsReport(clientId: string, requested: Range, viewer: {
       quotes: totals.quotes,
       sales: totals.sales,
     },
+    spendByPlatform:
+      costHidden || source !== "meta"
+        ? null
+        : campaigns
+            .filter((c) => counted(scope, c))
+            .reduce((t, c) => (isGoogleCampaignId(c.id) ? { ...t, google: t.google + c.spend } : { ...t, meta: t.meta + c.spend }), { meta: 0, google: 0 }),
     rows: rows.map(strip),
     totals: strip(totals),
     campaigns: isCoach ? campaigns : null,

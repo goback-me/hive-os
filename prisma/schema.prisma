@@ -1130,6 +1130,11 @@ model Client {
   googleAdsLoginCustomerId String?
   googleAdsSyncedAt        DateTime?
   googleAdsSyncError       String?
+  // How the data gets in: "api" = the Google Ads API sync (needs the
+  // developer token), "script" = a Google Ads Script in the client's account
+  // posts it to /api/google-ads/ingest. null = not connected.
+  googleAdsMode            String?
+  googleAdsScriptKey       String? // the script's secret, encrypted at rest (lib/crypto.ts)
   clickupListId    String? // ClickUp list for this client's tasks (lib/clickup.ts)
   // ClickUp user ids HQ's automated tasks for this client are assigned to
   // (a weekly-call task goes to the call agent instead, when they're mapped).

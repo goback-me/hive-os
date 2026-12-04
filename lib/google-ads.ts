@@ -2,12 +2,18 @@ import { prisma } from "./prisma";
 import { getAdminGoogleConnection, getValidAccessToken, googleFetch } from "./google-sheets";
 import { sydneyDay } from "./sheet-parse";
 
-// Google Ads, read through the one Hive Google account (GoogleAccountConnection)
+// Google Ads gets in two ways (Client.googleAdsMode):
+//  - "api": read through the one Hive Google account (GoogleAccountConnection)
 // — the same login that reads the lead sheets, with the Google Ads scope added.
 // A coach picks each client's ad account from the accounts that login can see
 // (directly, or under a manager account). Spend is synced into GoogleAdInsight
 // per campaign per day — on connect, then by the cron — and reports read those
 // rows; nothing in reporting calls Google live.
+//  - "script": a Google Ads Script in the client's own account posts the same
+//    rows to /api/google-ads/ingest (lib/google-ads-script.ts) — no developer
+//    token needed, so it works before API access is approved.
+// Both land in the same tables via saveGoogleAdsData, kept apart from Meta's
+// (MetaAdInsight) and with "gads:"-prefixed campaign ids.
 //
 // Needs GOOGLE_ADS_DEVELOPER_TOKEN (manager account → Admin → API Center).
 // GOOGLE_ADS_LOGIN_CUSTOMER_ID (optional) = Hive's manager account id: client
@@ -27,6 +33,44 @@ export const isGoogleCampaignId = (id: string) => id.startsWith(GADS_PREFIX);
 // or two — each top-up re-pulls the last few days.
 const SETTLE_DAYS = 3;
 const HISTORY_DAYS = 37 * 30; // first sync: same window as the Meta archive
+
+// The window the next sync should cover: from the newest stored day minus
+// SETTLE_DAYS (or ~37 months back the first time) to today, Sydney days.
+export async function nextSyncWindow(customerId: string) {
+  const last = await prisma.googleAdInsight.aggregate({ where: { customerId }, _max: { date: true } });
+  const since = last._max.date
+    ? new Date(Date.parse(`${last._max.date}T00:00:00Z`) - SETTLE_DAYS * 86_400_000).toISOString().slice(0, 10)
+    : sydneyDay(new Date(Date.now() - HISTORY_DAYS * 86_400_000));
+  return { since, until: sydneyDay(new Date()) };
+}
+
+export type GoogleAdsDay = { campaignId: string; campaignName: string; date: string; spend: number; impressions: number; clicks: number };
+export type GoogleAdsCampaignInfo = { id: string; name: string; status: string; startedAt: string | null };
+
+// Replaces one account's rows for [since, until] (inclusive days) and updates
+// its campaign list — the API sync and the script both end here.
+export async function saveGoogleAdsData(
+  clientId: string,
+  customerId: string,
+  { since, until, rows, campaigns }: { since: string; until: string; rows: GoogleAdsDay[]; campaigns: GoogleAdsCampaignInfo[] }
+) {
+  const now = new Date();
+  const kept = rows.filter((r) => r.date >= since && r.date <= until && (r.spend || r.impressions || r.clicks));
+  await prisma.$transaction([
+    prisma.googleAdInsight.deleteMany({ where: { customerId, date: { gte: since, lte: until } } }),
+    prisma.googleAdInsight.createMany({ data: kept.map((r) => ({ ...r, clientId, customerId, syncedAt: now })), skipDuplicates: true }),
+    // The list only grows — a campaign removed in Google Ads keeps its last row.
+    ...campaigns.map((x) =>
+      prisma.googleAdCampaign.upsert({
+        where: { customerId_campaignId: { customerId, campaignId: x.id } },
+        create: { clientId, customerId, campaignId: x.id, name: x.name, status: x.status, startedAt: x.startedAt, syncedAt: now },
+        update: { clientId, name: x.name, status: x.status, startedAt: x.startedAt, syncedAt: now },
+      })
+    ),
+    prisma.client.update({ where: { id: clientId }, data: { googleAdsSyncedAt: now, googleAdsSyncError: null } }),
+  ]);
+  return kept.length;
+}
 
 export const digits = (id: string | null | undefined) => (id ?? "").replace(/\D/g, "");
 export const formatCustomerId = (id: string) => {
@@ -112,7 +156,7 @@ export async function listGoogleAdsAccounts(): Promise<GoogleAdsAccount[]> {
   return Array.from(out.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
-const STATUS: Record<string, string> = { ENABLED: "ACTIVE", PAUSED: "PAUSED", REMOVED: "REMOVED" };
+export const STATUS: Record<string, string> = { ENABLED: "ACTIVE", PAUSED: "PAUSED", REMOVED: "REMOVED" };
 
 async function campaignList(customerId: string, login: string | null) {
   // start_date_time is "yyyy-MM-dd HH:mm:ss"; older API versions call it start_date.
@@ -135,19 +179,14 @@ async function campaignList(customerId: string, login: string | null) {
 // that, from the newest stored day minus SETTLE_DAYS. `minHours` skips the run
 // when it synced more recently than that. Records the outcome on the client.
 export async function syncGoogleAds(clientId: string, { minHours = 0 } = {}) {
-  const c = await prisma.client.findUnique({ where: { id: clientId }, select: { googleAdsCustomerId: true, googleAdsLoginCustomerId: true, googleAdsSyncedAt: true } });
-  if (!c?.googleAdsCustomerId) return null;
+  const c = await prisma.client.findUnique({ where: { id: clientId }, select: { googleAdsCustomerId: true, googleAdsLoginCustomerId: true, googleAdsSyncedAt: true, googleAdsMode: true } });
+  if (!c?.googleAdsCustomerId || c.googleAdsMode !== "api") return null; // script clients send their own data
   if (minHours && c.googleAdsSyncedAt && Date.now() - c.googleAdsSyncedAt.getTime() < minHours * 3_600_000) return null;
   const customerId = c.googleAdsCustomerId;
   const login = c.googleAdsLoginCustomerId;
 
   try {
-    const last = await prisma.googleAdInsight.aggregate({ where: { customerId }, _max: { date: true } });
-    const since = last._max.date
-      ? new Date(Date.parse(`${last._max.date}T00:00:00Z`) - SETTLE_DAYS * 86_400_000).toISOString().slice(0, 10)
-      : sydneyDay(new Date(Date.now() - HISTORY_DAYS * 86_400_000));
-    const until = sydneyDay(new Date());
-
+    const { since, until } = await nextSyncWindow(customerId);
     const [rows, campaigns] = await Promise.all([
       gaql(
         customerId,
@@ -156,32 +195,20 @@ export async function syncGoogleAds(clientId: string, { minHours = 0 } = {}) {
       ),
       campaignList(customerId, login),
     ]);
-    const now = new Date();
-    const insights = rows
-      .map((r: any) => ({
+    const saved = await saveGoogleAdsData(clientId, customerId, {
+      since,
+      until,
+      campaigns,
+      rows: rows.map((r: any) => ({
         campaignId: String(r.campaign.id),
         campaignName: r.campaign.name ?? "",
         date: r.segments.date as string,
         spend: Math.round(Number(r.metrics?.costMicros ?? 0) / 10_000) / 100,
         impressions: Number(r.metrics?.impressions ?? 0),
         clicks: Number(r.metrics?.clicks ?? 0),
-      }))
-      .filter((r) => r.date && (r.spend || r.impressions || r.clicks));
-
-    await prisma.$transaction([
-      prisma.googleAdInsight.deleteMany({ where: { customerId, date: { gte: since } } }),
-      prisma.googleAdInsight.createMany({ data: insights.map((r) => ({ ...r, clientId, customerId, syncedAt: now })) }),
-      // The list only grows — a campaign removed in Google Ads keeps its last row.
-      ...campaigns.map((x) =>
-        prisma.googleAdCampaign.upsert({
-          where: { customerId_campaignId: { customerId, campaignId: x.id } },
-          create: { clientId, customerId, campaignId: x.id, name: x.name, status: x.status, startedAt: x.startedAt, syncedAt: now },
-          update: { clientId, name: x.name, status: x.status, startedAt: x.startedAt, syncedAt: now },
-        })
-      ),
-      prisma.client.update({ where: { id: clientId }, data: { googleAdsSyncedAt: now, googleAdsSyncError: null } }),
-    ]);
-    return { customerId, since, rows: insights.length, campaigns: campaigns.length };
+      })),
+    });
+    return { customerId, since, rows: saved, campaigns: campaigns.length };
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     await prisma.client.update({ where: { id: clientId }, data: { googleAdsSyncError: message.slice(0, 500) } }).catch(() => {});

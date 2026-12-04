@@ -440,6 +440,8 @@ export default async function ClientDetailPage({ params }: { params: { slug: str
       {isCoach && (
         <GoogleAdsCard
           clientId={client.id}
+          mode={client.googleAdsMode === "api" || client.googleAdsMode === "script" ? client.googleAdsMode : null}
+          hasScriptKey={Boolean(client.googleAdsScriptKey)}
           customerId={client.googleAdsCustomerId}
           customerName={client.googleAdsCustomerName}
           syncedAt={client.googleAdsSyncedAt?.toISOString() ?? null}

@@ -135,7 +135,20 @@ export default function AdsPanel({ clientId, isCoach, onSetReporting, onSetTab, 
             </p>
           )}
           <div className={`grid grid-cols-2 gap-4 ${showCost ? "lg:grid-cols-5" : "lg:grid-cols-3"}`}>
-            {showCost && <Card label="Ad spend" value={money(data.cards.spend)} sub={data.spendAllTime ? "All-time (manual campaigns have no dates)" : rangeLabel} badge={costBadge} />}
+            {showCost && (
+              <Card
+                label="Ad spend"
+                value={money(data.cards.spend)}
+                sub={
+                  data.spendAllTime
+                    ? "All-time (manual campaigns have no dates)"
+                    : data.spendByPlatform?.google
+                      ? `Meta ${money(data.spendByPlatform.meta)} · Google ${money(data.spendByPlatform.google)}`
+                      : rangeLabel
+                }
+                badge={costBadge}
+              />
+            )}
             <Card label="Total leads" value={data.cards.leads.toLocaleString()} sub={rangeLabel} />
             {showCost && <Card label="Avg cost per lead" value={money(data.cards.costPerLead)} sub={rangeLabel} badge={costBadge} />}
             <Card label={`Total ${t.quotes.toLowerCase()}`} value={data.cards.quotes.toLocaleString()} sub={rangeLabel} />
@@ -238,7 +251,12 @@ function Row({ r, showCost, total }: { r: CampaignRow; showCost: boolean; total?
   const muted = { color: "var(--text-secondary)" };
   return (
     <tr style={{ borderBottom: "1px solid var(--border)", background: total ? "var(--surface-hover)" : undefined }}>
-      <td className={`${td} font-medium max-w-[260px] truncate`} title={r.name} style={{ color: "var(--text-primary)" }}>{total ? <strong>{r.name}</strong> : r.name}</td>
+      <td className={`${td} font-medium max-w-[260px] truncate`} title={r.name} style={{ color: "var(--text-primary)" }}>
+        {total ? <strong>{r.name}</strong> : r.name}
+        {!total && r.platform && (
+          <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase" style={{ background: "var(--surface-hover)", color: "var(--text-secondary)" }}>{r.platform}</span>
+        )}
+      </td>
       <td className={td}>{r.status && <StatusBadge status={r.status} />}</td>
       {showCost && <td className={td} style={{ color: "var(--text-primary)" }}>{money(r.spend)}</td>}
       <td className={td} style={muted}>{r.leads.toLocaleString()}</td>

@@ -15,6 +15,9 @@ export async function POST(req: NextRequest) {
   const blocker = await googleAdsBlocker();
   if (blocker) return NextResponse.json({ error: blocker }, { status: 400 });
 
+  const current = await prisma.client.findUnique({ where: { id: clientId }, select: { googleAdsMode: true } });
+  if (current?.googleAdsMode === "script") return NextResponse.json({ error: "This client sends Google Ads data by script — disconnect it first, then connect through the API." }, { status: 409 });
+
   let name: string | null = null;
   try {
     const [row] = await gaql(id, "SELECT customer.descriptive_name FROM customer LIMIT 1", login);
@@ -25,7 +28,7 @@ export async function POST(req: NextRequest) {
 
   await prisma.client.update({
     where: { id: clientId },
-    data: { googleAdsCustomerId: id, googleAdsCustomerName: name, googleAdsLoginCustomerId: login, googleAdsSyncedAt: null, googleAdsSyncError: null },
+    data: { googleAdsMode: "api", googleAdsCustomerId: id, googleAdsCustomerName: name, googleAdsLoginCustomerId: login, googleAdsSyncedAt: null, googleAdsSyncError: null, googleAdsScriptKey: null },
   });
 
   // First sync pulls the account's history — in the background; the cron
