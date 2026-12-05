@@ -158,6 +158,33 @@ curl -s -H "x-cron-secret: $CRON_SECRET" https://hq.hivesocial.agency/api/cron/s
 8. **ClickUp key + Team ID** under Settings → Integrations, if not already.
 9. **Crontab** (above) on the VPS; turn off the old n8n workflow.
 
+### Meta at ad level + lead stages to Meta (release "meta-ads-depth")
+
+The migration only adds tables and columns; nothing existing changes, and
+everything new is OFF until someone switches it on per client.
+
+1. **Ad-level data** starts by itself: the 5-minute sync pulls each connected
+   account's last 120 days per ad (MetaAdDaily) and its creative (MetaAd),
+   at most ~90 s of pulls a run, then every 6 hours per account. Each ad's
+   creative includes a 600px picture, video, button, link, instant form and
+   post (migration `20261206090000_meta_ad_creative`), and every run saves a
+   copy of up to 12 pictures per client (MetaAdImage, about 50-150 KB each)
+   until each spent ad has one, because Meta's image links expire.
+2. **Re-run the Hive Brain's read-only grant** on this database so the Brain
+   can read the new tables (`scripts/readonly-role.sql` in the Brain repo;
+   see its DEPLOY.md).
+3. **Lead stages to Meta**, per client, client page → Ads tab → Meta Ads →
+   "Send lead stages to Meta":
+   - the client's Meta token must have the **pixel (dataset) assigned** in
+     Business Settings → System users (best: one system user token with
+     `ads_read` + the pixels, set to never expire);
+   - paste the **pixel ID**, paste a **test event code** from Events Manager →
+     Test events, press **Test**, change a lead's stage, check it shows in
+     Test events; then **Turn on**.
+   - Sent: QualifiedLead, Schedule (booked), QuoteSent, Purchase (won, with
+     value), each lead once, hashed email/phone/name; only live stage changes
+     (sync / manual / notes), never history rebuilds; Meta's 7-day limit.
+
 ## Which repo/branch is production?
 
 The VPS deploys from **`goback-me/hive-os`**, branch **`main`** — this is

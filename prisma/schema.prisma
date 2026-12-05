@@ -1083,6 +1083,14 @@ model Client {
   logoUrl          String?
   metaAdAccountId  String? // "act_XXXXXXXXX" — not secret, safe to store plain
   metaAccessToken  String? // encrypted at rest (see lib/crypto.ts)
+  // Lead stages sent back to Meta (lib/meta-capi.ts): the client's pixel /
+  // dataset, OFF / TEST (Meta's Test Events tab only) / ON, and when it was
+  // last switched on (only stage changes from then are sent). Uses
+  // metaAccessToken, which needs the pixel assigned to it.
+  metaPixelId          String?
+  metaStageEvents      MetaStageMode @default(OFF)
+  metaTestEventCode    String?
+  metaStageEventsSince DateTime?
   clickupListId    String? // ClickUp list for this client's tasks (lib/clickup.ts)
   // ClickUp user ids HQ's automated tasks for this client are assigned to
   // (a weekly-call task goes to the call agent instead, when they're mapped).
@@ -1127,6 +1135,9 @@ model Client {
   adSpendDaily   AdSpendDaily[]
   metaAdInsights MetaAdInsight[]
   metaArchivedCampaigns MetaArchivedCampaign[]
+  metaAdDaily    MetaAdDaily[]
+  metaAds        MetaAd[]
+  metaStageSends MetaStageSend[]
   revenueMonthly RevenueMonthly[]
   leads          Lead[]
   leadReminders  LeadReminder[]
@@ -1201,4 +1212,109 @@ model Payment {
   createdAt       DateTime      @default(now())
 
   @@index([status, dueDate])
+}
+
+// ── Meta, ad level (lib/meta-ad-archive.ts) ─────────────────────────────
+// Each ad's numbers per day, the last 120 days (re-pulled as Meta settles
+// them). `leads` is what Meta counts as a lead (its "Leads" column: lead
+// forms + pixel Lead events); `actions` keeps every action type Meta sent,
+// for anything else worth counting later. Read by the Hive Brain for
+// creative ranking and the "Meta vs Hive HQ leads" tracking check.
+model MetaAdDaily {
+  id           String   @id @default(cuid())
+  clientId     String
+  client       Client   @relation(fields: [clientId], references: [id])
+  adAccountId  String
+  date         String // the ad account's day, "2026-12-01"
+  campaignId   String
+  campaignName String
+  adsetId      String
+  adsetName    String
+  adId         String
+  adName       String
+  spend        Decimal  @db.Decimal(10, 2)
+  impressions  Int      @default(0)
+  reach        Int      @default(0)
+  clicks       Int      @default(0)
+  linkClicks   Int      @default(0)
+  leads        Int      @default(0)
+  actions      Json?
+  syncedAt     DateTime @default(now())
+
+  @@unique([adAccountId, adId, date])
+  @@index([clientId, date])
+}
+
+// Each ad's name, status and creative (thumbnail, headline, text), so a
+// ranking can show which creative it was.
+model MetaAd {
+  id           String   @id @default(cuid())
+  clientId     String
+  client       Client   @relation(fields: [clientId], references: [id])
+  adAccountId  String
+  adId         String
+  name         String
+  status       String
+  campaignId   String?
+  adsetId      String?
+  thumbnailUrl String?
+  title        String?
+  body         String?
+  createdTime  String?
+  creativeId   String?
+  imageUrl     String? // full-size image (image ads) or the video's cover
+  videoId      String?
+  objectType   String? // Meta's creative type: SHARE, VIDEO, PHOTO ...
+  cta          String? // the button: LEARN_MORE, SIGN_UP, BOOK_TRAVEL ...
+  linkUrl      String? // where the button goes (not for instant forms)
+  formId       String? // the instant form, for lead-form ads
+  postId       String? // the Facebook post behind the ad: facebook.com/<postId>
+  previewUrl   String? // Meta's shareable preview link
+  variants     Json? // extra headlines and texts of dynamic / Advantage+ creative
+  syncedAt     DateTime @default(now())
+
+  @@unique([adAccountId, adId])
+  @@index([clientId])
+}
+
+// A saved copy of each ad's picture: Meta's image links expire after a few
+// days, so the Brain's ads library shows this copy instead. Re-fetched when
+// the ad's creative changes.
+model MetaAdImage {
+  id          String   @id @default(cuid())
+  clientId    String
+  adAccountId String
+  adId        String
+  creativeId  String?
+  contentType String
+  bytes       Bytes
+  fetchedAt   DateTime @default(now())
+
+  @@unique([adAccountId, adId])
+  @@index([clientId])
+}
+
+enum MetaStageMode {
+  OFF
+  TEST
+  ON
+}
+
+// One row per lead per event sent to Meta (lib/meta-capi.ts), so nothing is
+// sent twice and the client page can show what went and what Meta said.
+model MetaStageSend {
+  id        String   @id @default(cuid())
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id])
+  leadId    String
+  eventName String // QualifiedLead / Schedule / QuoteSent / Purchase
+  stage     LeadStage
+  eventTime DateTime
+  test      Boolean  @default(false)
+  ok        Boolean
+  error     String?
+  createdAt DateTime @default(now())
+
+  @@unique([leadId, eventName, test])
+  @@index([clientId, createdAt])
 }

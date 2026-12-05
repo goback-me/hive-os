@@ -13,7 +13,7 @@ export type MetaCampaignSpend = {
 
 // Every page of a Graph API list — Meta pages at 25 rows by default, which
 // silently dropped campaigns (and daily rows) past the first page.
-async function metaGetAll(url: string): Promise<any[]> {
+export async function metaGetAll(url: string): Promise<any[]> {
   const out: any[] = [];
   for (let next: string | undefined = url; next; ) {
     const res: Response = await fetch(next, { cache: "no-store" });

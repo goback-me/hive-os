@@ -10,6 +10,8 @@ import { deliverSlackPosts } from "@/lib/slack";
 import { recalcDueCycles } from "@/lib/buying-cycle";
 import { ACTIVE_CLIENT, runCallJobs } from "@/lib/am-calls";
 import { archiveMetaInsights } from "@/lib/meta-archive";
+import { archiveMetaAds, saveAdImages } from "@/lib/meta-ad-archive";
+import { sendStageEvents } from "@/lib/meta-capi";
 
 // Called by the VPS crontab every 5 min (see DEPLOYMENT.md). Public in middleware.ts —
 // the x-cron-secret header is the only auth. Lead sheets sync on their own
@@ -50,6 +52,38 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // Ad-level numbers + creative (lib/meta-ad-archive.ts), every 6 hours per
+  // account; and lead stages sent back to Meta for clients that switched it
+  // on (lib/meta-capi.ts), every run.
+  const metaAds: { client: string; rows?: number; ads?: number; error?: string }[] = [];
+  const metaStages: { client: string; result?: unknown; error?: string }[] = [];
+  const adImages: { client: string; saved?: number; error?: string }[] = [];
+  const adsStart = Date.now();
+  for (const c of metaClients) {
+    try {
+      // At most ~90s of ad pulls a run (a first 120-day pull is slow); the
+      // rest catch up on the next runs.
+      const r = Date.now() - adsStart < 90_000 ? await archiveMetaAds(c.id, { minHours: 6 }) : null;
+      if (r) metaAds.push({ client: c.slug, rows: r.rows, ads: r.ads });
+    } catch (err) {
+      metaAds.push({ client: c.slug, error: err instanceof Error ? err.message : String(err) });
+    }
+    try {
+      // Saved copies of the ads' pictures (Meta's links expire): a few per
+      // client every run, until each spent ad has one.
+      const n = Date.now() - adsStart < 110_000 ? await saveAdImages(c.id, { max: 12, budgetMs: 10_000 }) : 0;
+      if (n) adImages.push({ client: c.slug, saved: n });
+    } catch (err) {
+      adImages.push({ client: c.slug, error: err instanceof Error ? err.message : String(err) });
+    }
+    try {
+      const r = await sendStageEvents(c.id);
+      if (r) metaStages.push({ client: c.slug, result: r });
+    } catch (err) {
+      metaStages.push({ client: c.slug, error: err instanceof Error ? err.message : String(err) });
+    }
+  }
+
   // HQ → sheet status write-back (max 50 cells a minute). Gets what's left
   // of the run's time; anything still queued goes on the next run.
   const writeBack = await processWriteBacks({ maxMs: 120_000 }).catch((err) => ({ error: err instanceof Error ? err.message : String(err) }));
@@ -75,5 +109,5 @@ export async function GET(req: NextRequest) {
   const daily = await runDailyJobs().catch((err) => ({ error: err instanceof Error ? err.message : String(err) }));
   const slack = await deliverSlackPosts().catch((err) => ({ error: err instanceof Error ? err.message : String(err) }));
 
-  return NextResponse.json({ frozen, metaArchive, writeBack, cycles, reminders, meetings, daily, slack });
+  return NextResponse.json({ frozen, metaArchive, metaAds, adImages, metaStages, writeBack, cycles, reminders, meetings, daily, slack });
 }
