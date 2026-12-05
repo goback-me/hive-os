@@ -10,7 +10,7 @@ import { deliverSlackPosts } from "@/lib/slack";
 import { recalcDueCycles } from "@/lib/buying-cycle";
 import { ACTIVE_CLIENT, runCallJobs } from "@/lib/am-calls";
 import { archiveMetaInsights } from "@/lib/meta-archive";
-import { archiveMetaAds } from "@/lib/meta-ad-archive";
+import { archiveMetaAds, saveAdImages } from "@/lib/meta-ad-archive";
 import { sendStageEvents } from "@/lib/meta-capi";
 
 // Called by the VPS crontab every 5 min (see DEPLOYMENT.md). Public in middleware.ts —
@@ -57,6 +57,7 @@ export async function GET(req: NextRequest) {
   // on (lib/meta-capi.ts), every run.
   const metaAds: { client: string; rows?: number; ads?: number; error?: string }[] = [];
   const metaStages: { client: string; result?: unknown; error?: string }[] = [];
+  const adImages: { client: string; saved?: number; error?: string }[] = [];
   const adsStart = Date.now();
   for (const c of metaClients) {
     try {
@@ -66,6 +67,14 @@ export async function GET(req: NextRequest) {
       if (r) metaAds.push({ client: c.slug, rows: r.rows, ads: r.ads });
     } catch (err) {
       metaAds.push({ client: c.slug, error: err instanceof Error ? err.message : String(err) });
+    }
+    try {
+      // Saved copies of the ads' pictures (Meta's links expire): a few per
+      // client every run, until each spent ad has one.
+      const n = Date.now() - adsStart < 110_000 ? await saveAdImages(c.id, { max: 12, budgetMs: 10_000 }) : 0;
+      if (n) adImages.push({ client: c.slug, saved: n });
+    } catch (err) {
+      adImages.push({ client: c.slug, error: err instanceof Error ? err.message : String(err) });
     }
     try {
       const r = await sendStageEvents(c.id);
@@ -100,5 +109,5 @@ export async function GET(req: NextRequest) {
   const daily = await runDailyJobs().catch((err) => ({ error: err instanceof Error ? err.message : String(err) }));
   const slack = await deliverSlackPosts().catch((err) => ({ error: err instanceof Error ? err.message : String(err) }));
 
-  return NextResponse.json({ frozen, metaArchive, metaAds, metaStages, writeBack, cycles, reminders, meetings, daily, slack });
+  return NextResponse.json({ frozen, metaArchive, metaAds, adImages, metaStages, writeBack, cycles, reminders, meetings, daily, slack });
 }

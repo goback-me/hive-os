@@ -1206,6 +1206,7 @@ export async function deleteClientPermanently(clientId: string) {
     prisma.metaArchivedCampaign.deleteMany({ where: { clientId } }),
     prisma.metaAdDaily.deleteMany({ where: { clientId } }),
     prisma.metaAd.deleteMany({ where: { clientId } }),
+    prisma.metaAdImage.deleteMany({ where: { clientId } }),
     prisma.metaStageSend.deleteMany({ where: { clientId } }),
     prisma.revenueMonthly.deleteMany({ where: { clientId } }),
     prisma.session.deleteMany({ where: { clientId } }),

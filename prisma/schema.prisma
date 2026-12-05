@@ -1261,7 +1261,34 @@ model MetaAd {
   title        String?
   body         String?
   createdTime  String?
+  creativeId   String?
+  imageUrl     String? // full-size image (image ads) or the video's cover
+  videoId      String?
+  objectType   String? // Meta's creative type: SHARE, VIDEO, PHOTO ...
+  cta          String? // the button: LEARN_MORE, SIGN_UP, BOOK_TRAVEL ...
+  linkUrl      String? // where the button goes (not for instant forms)
+  formId       String? // the instant form, for lead-form ads
+  postId       String? // the Facebook post behind the ad: facebook.com/<postId>
+  previewUrl   String? // Meta's shareable preview link
+  variants     Json? // extra headlines and texts of dynamic / Advantage+ creative
   syncedAt     DateTime @default(now())
+
+  @@unique([adAccountId, adId])
+  @@index([clientId])
+}
+
+// A saved copy of each ad's picture: Meta's image links expire after a few
+// days, so the Brain's ads library shows this copy instead. Re-fetched when
+// the ad's creative changes.
+model MetaAdImage {
+  id          String   @id @default(cuid())
+  clientId    String
+  adAccountId String
+  adId        String
+  creativeId  String?
+  contentType String
+  bytes       Bytes
+  fetchedAt   DateTime @default(now())
 
   @@unique([adAccountId, adId])
   @@index([clientId])

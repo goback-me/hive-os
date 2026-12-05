@@ -165,7 +165,11 @@ everything new is OFF until someone switches it on per client.
 
 1. **Ad-level data** starts by itself: the 5-minute sync pulls each connected
    account's last 120 days per ad (MetaAdDaily) and its creative (MetaAd),
-   at most ~90 s of pulls a run, then every 6 hours per account.
+   at most ~90 s of pulls a run, then every 6 hours per account. Each ad's
+   creative includes a 600px picture, video, button, link, instant form and
+   post (migration `20261206090000_meta_ad_creative`), and every run saves a
+   copy of up to 12 pictures per client (MetaAdImage, about 50-150 KB each)
+   until each spent ad has one, because Meta's image links expire.
 2. **Re-run the Hive Brain's read-only grant** on this database so the Brain
    can read the new tables (`scripts/readonly-role.sql` in the Brain repo;
    see its DEPLOY.md).

@@ -1,7 +1,9 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "./prisma";
 import { decryptToken } from "./crypto";
 import { metaGetAll } from "./meta-ads";
 import { sydneyDay } from "./sheet-parse";
+import { parseCreative, imageSource, type Creative } from "./meta-creative";
 
 // Each connected client's Meta numbers per AD per day (MetaAdDaily) and its
 // ads' creative (MetaAd), for the Hive Brain's creative ranking and its
@@ -63,17 +65,75 @@ export async function fetchAdInsights(adAccountId: string, accessToken: string, 
   return out;
 }
 
-type AdInfo = { adId: string; name: string; status: string; campaignId: string | null; adsetId: string | null; thumbnailUrl: string | null; title: string | null; body: string | null; createdTime: string | null };
+type AdInfo = { adId: string; name: string; status: string; campaignId: string | null; adsetId: string | null; createdTime: string | null; previewUrl: string | null } & Omit<Creative, "variants"> & { variants: Creative["variants"] | undefined };
+
+const BASE_AD_FIELDS = "id,name,effective_status,campaign_id,adset_id,created_time";
+// Thumbnails come at 64px unless sized; 600px fills a library card.
+const RICH_CREATIVE =
+  "creative.thumbnail_width(600).thumbnail_height(600){id,thumbnail_url,image_url,title,body,call_to_action_type,video_id,object_type,object_story_spec,asset_feed_spec,effective_object_story_id}";
 
 export async function fetchAds(adAccountId: string, accessToken: string): Promise<AdInfo[]> {
-  const rows = await metaGetAll(
-    `${GRAPH}/${adAccountId}/ads?fields=id,name,effective_status,campaign_id,adset_id,created_time,creative%7Bthumbnail_url,title,body%7D&limit=200&access_token=${encodeURIComponent(accessToken)}`
-  );
-  return rows.map((a: any) => ({
-    adId: a.id, name: a.name ?? "", status: a.effective_status ?? "UNKNOWN", campaignId: a.campaign_id ?? null, adsetId: a.adset_id ?? null,
-    thumbnailUrl: a.creative?.thumbnail_url ?? null, title: a.creative?.title ?? null, body: a.creative?.body ? String(a.creative.body).slice(0, 2000) : null,
-    createdTime: a.created_time ?? null,
-  }));
+  const url = (fields: string) => `${GRAPH}/${adAccountId}/ads?fields=${encodeURIComponent(fields)}&limit=200&access_token=${encodeURIComponent(accessToken)}`;
+  let rows: any[];
+  try {
+    rows = await metaGetAll(url(`${BASE_AD_FIELDS},preview_shareable_link,${RICH_CREATIVE}`));
+  } catch {
+    // If Meta refuses the fuller request, keep what worked before: small thumbnail, title, body.
+    rows = await metaGetAll(url(`${BASE_AD_FIELDS},creative{id,thumbnail_url,title,body}`));
+  }
+  return rows.map((a: any) => {
+    const c = parseCreative(a.creative);
+    return {
+      adId: a.id, name: a.name ?? "", status: a.effective_status ?? "UNKNOWN", campaignId: a.campaign_id ?? null, adsetId: a.adset_id ?? null,
+      createdTime: a.created_time ?? null, previewUrl: typeof a.preview_shareable_link === "string" ? a.preview_shareable_link : null,
+      ...c, body: c.body ? c.body.slice(0, 2000) : null, variants: c.variants ?? undefined,
+    };
+  });
+}
+
+const IMAGE_MAX_BYTES = 2_000_000;
+
+/**
+ * Saves a copy of each spent ad's picture (Meta's links expire). A few per
+ * run, newest spend first, within a time budget; re-fetched when an ad's
+ * creative changes. Returns how many were saved.
+ */
+export async function saveAdImages(clientId: string, { max = 12, budgetMs = 15_000 } = {}) {
+  const c = await prisma.client.findUnique({ where: { id: clientId }, select: { metaAdAccountId: true } });
+  if (!c?.metaAdAccountId) return 0;
+  const account = c.metaAdAccountId;
+  const [ads, saved, spent] = await Promise.all([
+    prisma.metaAd.findMany({ where: { adAccountId: account }, select: { adId: true, creativeId: true, thumbnailUrl: true, imageUrl: true } }),
+    prisma.metaAdImage.findMany({ where: { adAccountId: account }, select: { adId: true, creativeId: true } }),
+    prisma.metaAdDaily.groupBy({ by: ["adId"], where: { adAccountId: account, spend: { gt: 0 } }, _max: { date: true } }),
+  ]);
+  const have = new Map(saved.map((x) => [x.adId, x.creativeId]));
+  const lastSpend = new Map(spent.map((x) => [x.adId, x._max.date ?? ""]));
+  const todo = ads
+    .filter((a) => lastSpend.has(a.adId) && imageSource(a) && (!have.has(a.adId) || (a.creativeId && have.get(a.adId) !== a.creativeId)))
+    .sort((a, b) => (lastSpend.get(b.adId)! > lastSpend.get(a.adId)! ? 1 : -1))
+    .slice(0, max);
+  const start = Date.now();
+  let n = 0;
+  for (const a of todo) {
+    if (Date.now() - start > budgetMs) break;
+    try {
+      const res = await fetch(imageSource(a)!, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
+      const type = res.headers.get("content-type") ?? "";
+      if (!res.ok || !type.startsWith("image/")) continue;
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (!bytes.length || bytes.length > IMAGE_MAX_BYTES) continue;
+      await prisma.metaAdImage.upsert({
+        where: { adAccountId_adId: { adAccountId: account, adId: a.adId } },
+        create: { clientId, adAccountId: account, adId: a.adId, creativeId: a.creativeId, contentType: type.split(";")[0], bytes, fetchedAt: new Date() },
+        update: { clientId, creativeId: a.creativeId, contentType: type.split(";")[0], bytes, fetchedAt: new Date() },
+      });
+      n++;
+    } catch {
+      // An expired or slow link: the next ads sync refreshes it, and a later run tries again.
+    }
+  }
+  return n;
 }
 
 // `minHours` skips the run when this account was pulled more recently than that.
@@ -103,8 +163,8 @@ export async function archiveMetaAds(clientId: string, { minHours = 0 } = {}) {
     ...ads.map((a) =>
       prisma.metaAd.upsert({
         where: { adAccountId_adId: { adAccountId: account, adId: a.adId } },
-        create: { clientId, adAccountId: account, ...a, syncedAt: now },
-        update: { clientId, ...a, syncedAt: now },
+        create: { clientId, adAccountId: account, ...a, variants: a.variants ?? Prisma.DbNull, syncedAt: now },
+        update: { clientId, ...a, variants: a.variants ?? Prisma.DbNull, syncedAt: now },
       })
     ),
   ]);
