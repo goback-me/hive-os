@@ -13,6 +13,8 @@ const isPublicRoute = createRouteMatcher([
   "/api/cron/leads",
   // Google Ads Scripts post here — authenticated by each client's script key.
   "/api/google-ads/ingest",
+  // The Hive Brain's ad previews — authenticated by its x-brain-secret header.
+  "/api/meta/ad-preview/(.*)",
   // Local-dev auto-login only — the route itself also refuses to run
   // outside dev, this just lets an unauthenticated request reach it at all.
   ...(process.env.NODE_ENV !== "production" && process.env.ADMIN_EMAIL ? ["/api/dev-login"] : []),
