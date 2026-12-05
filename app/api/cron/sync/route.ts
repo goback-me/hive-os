@@ -12,6 +12,7 @@ import { ACTIVE_CLIENT, runCallJobs } from "@/lib/am-calls";
 import { archiveMetaInsights } from "@/lib/meta-archive";
 import { archiveMetaAds, saveAdImages } from "@/lib/meta-ad-archive";
 import { sendStageEvents } from "@/lib/meta-capi";
+import { googleAdsConfigured, syncGoogleAds } from "@/lib/google-ads";
 
 // Called by the VPS crontab every 5 min (see DEPLOYMENT.md). Public in middleware.ts —
 // the x-cron-secret header is the only auth. Lead sheets sync on their own
@@ -84,6 +85,21 @@ export async function GET(req: NextRequest) {
     }
   }
 
+  // Google Ads spend for every connected account (lib/google-ads.ts), at most
+  // hourly per client — reports read these synced rows.
+  const googleAds: { client: string; rows?: number; error?: string }[] = [];
+  if (googleAdsConfigured()) {
+    const gClients = await prisma.client.findMany({ where: { googleAdsMode: "api", googleAdsCustomerId: { not: null }, archivedAt: null }, select: { id: true, slug: true } });
+    for (const c of gClients) {
+      try {
+        const r = await syncGoogleAds(c.id, { minHours: 1 });
+        if (r) googleAds.push({ client: c.slug, rows: r.rows });
+      } catch (err) {
+        googleAds.push({ client: c.slug, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+  }
+
   // HQ → sheet status write-back (max 50 cells a minute). Gets what's left
   // of the run's time; anything still queued goes on the next run.
   const writeBack = await processWriteBacks({ maxMs: 120_000 }).catch((err) => ({ error: err instanceof Error ? err.message : String(err) }));
@@ -109,5 +125,5 @@ export async function GET(req: NextRequest) {
   const daily = await runDailyJobs().catch((err) => ({ error: err instanceof Error ? err.message : String(err) }));
   const slack = await deliverSlackPosts().catch((err) => ({ error: err instanceof Error ? err.message : String(err) }));
 
-  return NextResponse.json({ frozen, metaArchive, metaAds, adImages, metaStages, writeBack, cycles, reminders, meetings, daily, slack });
+  return NextResponse.json({ frozen, metaArchive, metaAds, adImages, metaStages, googleAds, writeBack, cycles, reminders, meetings, daily, slack });
 }

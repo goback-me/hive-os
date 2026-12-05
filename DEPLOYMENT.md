@@ -70,8 +70,9 @@ comments). `deploy.sh` won't proceed while the placeholder password is there.
 | `NEXT_PUBLIC_CLERK_SIGN_IN_URL` / `..._FALLBACK_REDIRECT_URL` | Yes | `/login` and `/dashboard` (as in `.env.example`) |
 | `CLERK_WEBHOOK_SECRET` | Recommended | Clerk dashboard → Webhooks → endpoint at `/api/webhooks/clerk` |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` / `ADMIN_NAME` | For `npm run create-admin` | Creates (or promotes) the bootstrap ADMIN login |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Yes | Google Cloud Console → Credentials (OAuth client). Scopes used: spreadsheets (read/write), drive.readonly, userinfo.email |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Yes | Google Cloud Console → Credentials (OAuth client). Scopes used: spreadsheets (read/write), drive.readonly, userinfo.email, adwords (Google Ads) |
 | `GOOGLE_REDIRECT_URI` | Yes | `https://hq.hivesocial.agency/api/google/callback` |
+| `GOOGLE_ADS_DEVELOPER_TOKEN` / `GOOGLE_ADS_LOGIN_CUSTOMER_ID` | For Google Ads | Developer token: Hive's Google Ads manager account → Admin → API Center (Basic access). Login customer id: that manager account's id, digits only. Also enable **Google Ads API** in the OAuth client's Google Cloud project, then reconnect Google on the Leads page so it grants the Google Ads scope. A coach then picks each client's account on their Ads tab. Until then, clients can send Google Ads data by script — see GOOGLE_ADS.md. `GOOGLE_ADS_API_VERSION` overrides the API version (default `v26`) |
 | `TOKEN_ENCRYPTION_KEY` | Yes | `openssl rand -hex 32` — encrypts stored Google / Meta tokens at rest. Meta needs no app keys: each client's ad account ID + token is pasted on their Ads tab |
 | `CRON_SECRET` | Yes | `openssl rand -hex 32` — auth for the cron (see below) |
 | `ANTHROPIC_API_KEY` | Optional | console.anthropic.com → API Keys — classifies lead-note entries the regex rules miss |

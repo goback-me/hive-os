@@ -70,6 +70,8 @@ import AwardsPanel from "@/components/AwardsPanel";
 import ProgressNotesPanel from "@/components/ProgressNotesPanel";
 import ClientReferralPanel from "@/components/ClientReferralPanel";
 import MetaAdsCard from "@/components/MetaAdsCard";
+import GoogleAdsCard from "@/components/GoogleAdsCard";
+import { googleAdsBlocker } from "@/lib/google-ads";
 import GoalsCard from "@/components/GoalsCard";
 import StartDateField from "@/components/StartDateField";
 import ClientUpdatesPanel from "@/components/ClientUpdatesPanel";
@@ -434,6 +436,19 @@ export default async function ClientDetailPage({ params }: { params: { slug: str
       {/* Hive OS — Meta Marketing API connection for this client, merged in
           alongside the original coaching app's own manually-tracked AdCampaign rows above. */}
       <MetaAdsCard clientId={client.id} connected={Boolean(client.metaAdAccountId)} adAccountId={client.metaAdAccountId} />
+      {/* Google Ads — read through the Hive Google login (lib/google-ads.ts); a coach picks the account. */}
+      {isCoach && (
+        <GoogleAdsCard
+          clientId={client.id}
+          mode={client.googleAdsMode === "api" || client.googleAdsMode === "script" ? client.googleAdsMode : null}
+          hasScriptKey={Boolean(client.googleAdsScriptKey)}
+          customerId={client.googleAdsCustomerId}
+          customerName={client.googleAdsCustomerName}
+          syncedAt={client.googleAdsSyncedAt?.toISOString() ?? null}
+          syncError={client.googleAdsSyncError}
+          blocker={await googleAdsBlocker()}
+        />
+      )}
     </div>
   );
 

@@ -11,6 +11,8 @@ const isPublicRoute = createRouteMatcher([
   // Cron sync — authenticated by its x-cron-secret header, not a session.
   "/api/cron/sync",
   "/api/cron/leads",
+  // Google Ads Scripts post here — authenticated by each client's script key.
+  "/api/google-ads/ingest",
   // Local-dev auto-login only — the route itself also refuses to run
   // outside dev, this just lets an unauthenticated request reach it at all.
   ...(process.env.NODE_ENV !== "production" && process.env.ADMIN_EMAIL ? ["/api/dev-login"] : []),

@@ -135,7 +135,20 @@ export default function AdsPanel({ clientId, isCoach, onSetReporting, onSetTab, 
             </p>
           )}
           <div className={`grid grid-cols-2 gap-4 ${showCost ? "lg:grid-cols-5" : "lg:grid-cols-3"}`}>
-            {showCost && <Card label="Ad spend" value={money(data.cards.spend)} sub={data.spendAllTime ? "All-time (manual campaigns have no dates)" : rangeLabel} badge={costBadge} />}
+            {showCost && (
+              <Card
+                label="Ad spend"
+                value={money(data.cards.spend)}
+                sub={
+                  data.spendAllTime
+                    ? "All-time (manual campaigns have no dates)"
+                    : data.spendByPlatform?.google
+                      ? `Meta ${money(data.spendByPlatform.meta)} · Google ${money(data.spendByPlatform.google)}`
+                      : rangeLabel
+                }
+                badge={costBadge}
+              />
+            )}
             <Card label="Total leads" value={data.cards.leads.toLocaleString()} sub={rangeLabel} />
             {showCost && <Card label="Avg cost per lead" value={money(data.cards.costPerLead)} sub={rangeLabel} badge={costBadge} />}
             <Card label={`Total ${t.quotes.toLowerCase()}`} value={data.cards.quotes.toLocaleString()} sub={rangeLabel} />
@@ -193,7 +206,12 @@ export default function AdsPanel({ clientId, isCoach, onSetReporting, onSetTab, 
                   {data.campaigns.map((c) => (
                     <label key={c.id} className="flex items-center gap-3 py-1.5 cursor-pointer" style={{ borderBottom: "1px solid var(--border)" }}>
                       <input type="checkbox" checked={c.included} onChange={() => toggle(c)} className="w-4 h-4 accent-[var(--primary)]" />
-                      <span className="text-sm flex-1 truncate" style={{ color: "var(--text-primary)", opacity: tab && c.tab !== tab ? 0.5 : 1 }}>{c.name}</span>
+                      <span className="text-sm flex-1 truncate" style={{ color: "var(--text-primary)", opacity: tab && c.tab !== tab ? 0.5 : 1 }}>
+                        {c.id.startsWith("gads:") && (
+                          <span className="mr-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase" style={{ background: "var(--surface-hover)", color: "var(--text-secondary)" }}>Google</span>
+                        )}
+                        {c.name}
+                      </span>
                       {data.tabs.length > 1 && (
                         <select
                           value={c.tab ?? ""}
@@ -217,7 +235,7 @@ export default function AdsPanel({ clientId, isCoach, onSetReporting, onSetTab, 
                       </span>
                     </label>
                   ))}
-                  {data.campaigns.length === 0 && <p className="text-xs" style={{ color: "var(--text-muted)" }}>No campaigns yet — connect Meta below.</p>}
+                  {data.campaigns.length === 0 && <p className="text-xs" style={{ color: "var(--text-muted)" }}>No campaigns yet — connect Meta or Google Ads below.</p>}
                 </div>
               )}
             </div>
@@ -233,7 +251,12 @@ function Row({ r, showCost, total }: { r: CampaignRow; showCost: boolean; total?
   const muted = { color: "var(--text-secondary)" };
   return (
     <tr style={{ borderBottom: "1px solid var(--border)", background: total ? "var(--surface-hover)" : undefined }}>
-      <td className={`${td} font-medium max-w-[260px] truncate`} title={r.name} style={{ color: "var(--text-primary)" }}>{total ? <strong>{r.name}</strong> : r.name}</td>
+      <td className={`${td} font-medium max-w-[260px] truncate`} title={r.name} style={{ color: "var(--text-primary)" }}>
+        {total ? <strong>{r.name}</strong> : r.name}
+        {!total && r.platform && (
+          <span className="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase" style={{ background: "var(--surface-hover)", color: "var(--text-secondary)" }}>{r.platform}</span>
+        )}
+      </td>
       <td className={td}>{r.status && <StatusBadge status={r.status} />}</td>
       {showCost && <td className={td} style={{ color: "var(--text-primary)" }}>{money(r.spend)}</td>}
       <td className={td} style={muted}>{r.leads.toLocaleString()}</td>

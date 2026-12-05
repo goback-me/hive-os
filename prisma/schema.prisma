@@ -931,6 +931,44 @@ model MetaArchivedCampaign {
   @@index([clientId])
 }
 
+// ── Google Ads, synced per campaign per day (lib/google-ads.ts) ─────────
+// Pulled on connect and topped up by the cron while connected. Reports read
+// these rows (not live calls), for the connected account — or every account
+// the client ever had once Google Ads is disconnected, like the Meta archive.
+model GoogleAdInsight {
+  id           String   @id @default(cuid())
+  clientId     String
+  client       Client   @relation(fields: [clientId], references: [id])
+  customerId   String // Google Ads account id, digits only
+  campaignId   String
+  campaignName String
+  date         String // "2026-09-29" — the ad account's day
+  spend        Decimal  @db.Decimal(10, 2)
+  impressions  Int      @default(0)
+  clicks       Int      @default(0)
+  syncedAt     DateTime @default(now())
+
+  @@unique([customerId, campaignId, date])
+  @@index([clientId, date])
+}
+
+// Each Google Ads account's campaign list (name, status, start day) — the
+// reporting scope's start-date rule decides inclusion from it.
+model GoogleAdCampaign {
+  id         String   @id @default(cuid())
+  clientId   String
+  client     Client   @relation(fields: [clientId], references: [id])
+  customerId String
+  campaignId String
+  name       String
+  status     String // ACTIVE | PAUSED | REMOVED (Google's ENABLED shown as ACTIVE, like Meta)
+  startedAt  String? // "2026-09-29"
+  syncedAt   DateTime @default(now())
+
+  @@unique([customerId, campaignId])
+  @@index([clientId])
+}
+
 // ── Revenue, synced from Stripe or manual entry (Hive OS) ────────────────
 model RevenueMonthly {
   id       String   @id @default(cuid())
@@ -1091,6 +1129,21 @@ model Client {
   metaStageEvents      MetaStageMode @default(OFF)
   metaTestEventCode    String?
   metaStageEventsSince DateTime?
+
+  // Google Ads (lib/google-ads.ts): read through the one Hive Google account
+  // (GoogleAccountConnection), so only the account ids are stored here.
+  // googleAdsLoginCustomerId = the manager account it's reached through
+  // (null = the Google login has direct access). Digits only, no dashes.
+  googleAdsCustomerId      String?
+  googleAdsCustomerName    String?
+  googleAdsLoginCustomerId String?
+  googleAdsSyncedAt        DateTime?
+  googleAdsSyncError       String?
+  // How the data gets in: "api" = the Google Ads API sync (needs the
+  // developer token), "script" = a Google Ads Script in the client's account
+  // posts it to /api/google-ads/ingest. null = not connected.
+  googleAdsMode            String?
+  googleAdsScriptKey       String? // the script's secret, encrypted at rest (lib/crypto.ts)
   clickupListId    String? // ClickUp list for this client's tasks (lib/clickup.ts)
   // ClickUp user ids HQ's automated tasks for this client are assigned to
   // (a weekly-call task goes to the call agent instead, when they're mapped).
@@ -1138,6 +1191,8 @@ model Client {
   metaAdDaily    MetaAdDaily[]
   metaAds        MetaAd[]
   metaStageSends MetaStageSend[]
+  googleAdInsights GoogleAdInsight[]
+  googleAdCampaigns GoogleAdCampaign[]
   revenueMonthly RevenueMonthly[]
   leads          Lead[]
   leadReminders  LeadReminder[]

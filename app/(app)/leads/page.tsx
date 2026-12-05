@@ -5,6 +5,7 @@ import LeadsSheetPanel from "@/components/LeadsSheetPanel";
 import AddClientSheetButton from "@/components/AddClientSheetButton";
 import { canAccessClient, requireUser } from "@/lib/auth";
 import { hasWriteScope } from "@/lib/google-sheets";
+import { hasAdsScope } from "@/lib/google-ads";
 import { sheetTabs } from "@/lib/sheet-tabs";
 
 export const dynamic = "force-dynamic";
@@ -77,7 +78,7 @@ export default async function LeadsPage({
       {/* The single Google account connection is an agency-level control —
           admin only (the connect/callback/disconnect routes check it too). */}
       {user.isAdmin && (
-        <GoogleAccountCard connected={Boolean(googleConnection)} googleEmail={googleConnection?.googleEmail ?? null} canWrite={hasWriteScope(googleConnection)} />
+        <GoogleAccountCard connected={Boolean(googleConnection)} googleEmail={googleConnection?.googleEmail ?? null} canWrite={hasWriteScope(googleConnection)} canAds={hasAdsScope(googleConnection)} />
       )}
 
       <LeadsSheetPanel
