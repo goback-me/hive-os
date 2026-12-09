@@ -1,13 +1,33 @@
 // Fallback classifier for note entries the regex rules in lib/notes-parser.ts
 // couldn't place. One batched call per sync (chunked), JSON-schema-constrained
-// to the same event enum. No ANTHROPIC_API_KEY → returns null and the caller
-// keeps those entries as NOTE.
+// to the same event enum. Claude is reached through the Claude gateway on the
+// VPS (CLAUDE_GATEWAY_URL + CLAUDE_GATEWAY_KEY) or, without it, an
+// ANTHROPIC_API_KEY. Neither → returns null and the caller keeps those
+// entries as NOTE.
 
 import Anthropic from "@anthropic-ai/sdk";
 import { type NoteEventValue } from "./notes-parser";
 import { DQ_REASONS, type DqReasonValue } from "./lead-status";
 
 const MODEL = "claude-sonnet-4-6";
+
+// The Claude gateway (headless Claude Code on the VPS). It picks the model by
+// tier: "small" for quick classification, "medium" for the harder notes.
+const GATEWAY = (process.env.CLAUDE_GATEWAY_URL || "").replace(/\/+$/, "");
+const viaGateway = () => !!(GATEWAY && process.env.CLAUDE_GATEWAY_KEY);
+const aiConfigured = () => viaGateway() || !!process.env.ANTHROPIC_API_KEY;
+
+async function gatewayJson<T>(system: string, prompt: string, schema: unknown, tier: "small" | "medium"): Promise<T> {
+  const res = await fetch(`${GATEWAY}/v1/chat`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${process.env.CLAUDE_GATEWAY_KEY}`, "content-type": "application/json" },
+    body: JSON.stringify({ system, prompt, json_schema: schema, tier }),
+    signal: AbortSignal.timeout(280_000),
+  });
+  const j = (await res.json().catch(() => ({}))) as { error?: string; structured?: T; text?: string };
+  if (!res.ok) throw new Error(`Claude gateway: ${j.error || res.status}`);
+  return j.structured ?? (JSON.parse(j.text || "") as T);
+}
 const BATCH = 100;
 // The events this pass may answer with — the call-attempt kinds and
 // AM_SCENARIO come from the rules (lib/notes-parser.ts), never from here.
@@ -45,12 +65,16 @@ const SCHEMA = {
 // texts[i] → event. Returns null when there's no API key; throws on API
 // errors so the sync can retry those notes next time.
 export async function classifyNotesWithAI(texts: string[]): Promise<NoteEventValue[] | null> {
-  if (!process.env.ANTHROPIC_API_KEY || !texts.length) return null;
-  const client = new Anthropic();
+  if (!aiConfigured() || !texts.length) return null;
+  const client = viaGateway() ? null : new Anthropic();
   const out: NoteEventValue[] = texts.map(() => "NOTE");
 
   for (let start = 0; start < texts.length; start += BATCH) {
     const batch = texts.slice(start, start + BATCH);
+    const ask = `Classify each note. Return one result per id.\n\n${batch.map((t, i) => `${i}: ${t}`).join("\n")}`;
+    let parsed: { results: { id: number; event: NoteEventValue }[] };
+    if (!client) parsed = await gatewayJson(SYSTEM, ask, SCHEMA, "medium");
+    else {
     const response = await client.messages.create({
       model: MODEL,
       max_tokens: 16000,
@@ -58,7 +82,7 @@ export async function classifyNotesWithAI(texts: string[]): Promise<NoteEventVal
       messages: [
         {
           role: "user",
-          content: `Classify each note. Return one result per id.\n\n${batch.map((t, i) => `${i}: ${t}`).join("\n")}`,
+          content: ask,
         },
       ],
       output_config: { format: { type: "json_schema", schema: SCHEMA } },
@@ -67,8 +91,9 @@ export async function classifyNotesWithAI(texts: string[]): Promise<NoteEventVal
       throw new Error(`Note classification stopped early (${response.stop_reason})`);
     }
     const text = response.content.find((b): b is Anthropic.TextBlock => b.type === "text")?.text ?? "";
-    const parsed = JSON.parse(text) as { results: { id: number; event: NoteEventValue }[] };
-    for (const r of parsed.results) {
+    parsed = JSON.parse(text) as { results: { id: number; event: NoteEventValue }[] };
+    }
+    for (const r of parsed.results ?? []) {
       if (Number.isInteger(r.id) && r.id >= 0 && r.id < batch.length && AI_EVENTS.includes(r.event)) out[start + r.id] = r.event;
     }
   }
@@ -116,12 +141,16 @@ const words20 = (s: string) => s.trim().split(/\s+/).slice(0, 20).join(" ");
 
 // leads[i] = that lead's note entries, oldest first → its reason.
 export async function classifyDqWithAI(leads: string[][]): Promise<{ reason: DqReasonValue; evidence: string }[] | null> {
-  if (!process.env.ANTHROPIC_API_KEY || !leads.length) return null;
-  const client = new Anthropic();
+  if (!aiConfigured() || !leads.length) return null;
+  const client = viaGateway() ? null : new Anthropic();
   const out = leads.map(() => ({ reason: "UNKNOWN" as DqReasonValue, evidence: "" }));
 
   for (let start = 0; start < leads.length; start += DQ_BATCH) {
     const batch = leads.slice(start, start + DQ_BATCH);
+    const ask = `Give each lead's DQ reason. Return one result per id.\n\n${batch.map((notes, i) => `Lead ${i}:\n${notes.map((n) => `- ${n}`).join("\n")}`).join("\n\n")}`;
+    let parsed: { results: { id: number; reason: DqReasonValue; evidence: string }[] };
+    if (!client) parsed = await gatewayJson(DQ_SYSTEM, ask, DQ_SCHEMA, "small");
+    else {
     const response = await client.messages.create({
       model: DQ_MODEL,
       max_tokens: 8000,
@@ -129,7 +158,7 @@ export async function classifyDqWithAI(leads: string[][]): Promise<{ reason: DqR
       messages: [
         {
           role: "user",
-          content: `Give each lead's DQ reason. Return one result per id.\n\n${batch.map((notes, i) => `Lead ${i}:\n${notes.map((n) => `- ${n}`).join("\n")}`).join("\n\n")}`,
+          content: ask,
         },
       ],
       output_config: { format: { type: "json_schema", schema: DQ_SCHEMA } },
@@ -138,8 +167,9 @@ export async function classifyDqWithAI(leads: string[][]): Promise<{ reason: DqR
       throw new Error(`DQ classification stopped early (${response.stop_reason})`);
     }
     const text = response.content.find((b): b is Anthropic.TextBlock => b.type === "text")?.text ?? "";
-    const parsed = JSON.parse(text) as { results: { id: number; reason: DqReasonValue; evidence: string }[] };
-    for (const r of parsed.results) {
+    parsed = JSON.parse(text) as { results: { id: number; reason: DqReasonValue; evidence: string }[] };
+    }
+    for (const r of parsed.results ?? []) {
       if (Number.isInteger(r.id) && r.id >= 0 && r.id < batch.length && DQ_REASONS.includes(r.reason)) out[start + r.id] = { reason: r.reason, evidence: words20(r.evidence ?? "") };
     }
   }
