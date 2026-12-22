@@ -44,17 +44,38 @@ type AdDay = {
   spend: number; impressions: number; reach: number; clicks: number; linkClicks: number; leads: number; actions: Record<string, number>;
 };
 
+// Video watching, kept in `actions` beside Meta's own 3-second `video_view`: ThruPlays (15 seconds, or the
+// whole video if shorter) and plays reaching 25/50/75/95%. The Hive Brain's Swarm Agent reads them for an
+// ad's hold rate (ThruPlays per 3-second play).
+const VIDEO_FIELDS: Record<string, string> = {
+  video_thruplay_watched_actions: "video_thruplay",
+  video_p25_watched_actions: "video_p25",
+  video_p50_watched_actions: "video_p50",
+  video_p75_watched_actions: "video_p75",
+  video_p95_watched_actions: "video_p95",
+};
+
 export async function fetchAdInsights(adAccountId: string, accessToken: string, since: string, until: string): Promise<AdDay[]> {
-  const fields = "campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,spend,impressions,reach,clicks,inline_link_clicks,actions";
+  const base = "campaign_id,campaign_name,adset_id,adset_name,ad_id,ad_name,spend,impressions,reach,clicks,inline_link_clicks,actions";
   const out: AdDay[] = [];
   for (let from = since; from <= until; from = addDays(from, CHUNK_DAYS)) {
     const to = addDays(from, CHUNK_DAYS - 1) < until ? addDays(from, CHUNK_DAYS - 1) : until;
-    const rows = await metaGetAll(
-      `${GRAPH}/${adAccountId}/insights?level=ad&fields=${fields}&time_range=${encodeURIComponent(JSON.stringify({ since: from, until: to }))}` +
-        `&time_increment=1&limit=500&access_token=${encodeURIComponent(accessToken)}`
-    );
+    const get = (fields: string) =>
+      metaGetAll(
+        `${GRAPH}/${adAccountId}/insights?level=ad&fields=${fields}&time_range=${encodeURIComponent(JSON.stringify({ since: from, until: to }))}` +
+          `&time_increment=1&limit=500&access_token=${encodeURIComponent(accessToken)}`
+      );
+    // The video fields are extras: if Meta ever refuses them, spend and leads still sync without them.
+    const rows = await get(`${base},${Object.keys(VIDEO_FIELDS).join(",")}`).catch((e) => {
+      console.warn(`[meta-ad-archive] ${adAccountId}: video fields refused (${e instanceof Error ? e.message : e}); pulling without them`);
+      return get(base);
+    });
     for (const r of rows) {
       const actions = actionMap(r.actions);
+      for (const [field, key] of Object.entries(VIDEO_FIELDS)) {
+        const n = Object.values(actionMap(r[field])).reduce((a, b) => a + b, 0);
+        if (n) actions[key] = n;
+      }
       out.push({
         date: r.date_start, campaignId: r.campaign_id, campaignName: r.campaign_name ?? "", adsetId: r.adset_id, adsetName: r.adset_name ?? "",
         adId: r.ad_id, adName: r.ad_name ?? "", spend: Number(r.spend ?? 0), impressions: Number(r.impressions ?? 0), reach: Number(r.reach ?? 0),
