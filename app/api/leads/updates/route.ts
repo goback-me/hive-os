@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireUser, canAccessClient } from "@/lib/auth";
 import { HANDOVER_STAGES, type LeadStageValue } from "@/lib/lead-status";
+import { leadTypeLabel } from "@/lib/sheet-tabs";
 import { REMINDER_DAYS, stepAnchor, updatePanelWhere } from "@/lib/reminders";
 
 // "Update your leads" (components/ClientUpdatesPanel.tsx): every handed-over
@@ -17,6 +18,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Not authorized for this client" }, { status: 403 });
   }
 
+  const sheet = await prisma.clientSheet.findUnique({ where: { clientId }, select: { sheetName: true, sheetNames: true } });
   const leads = await prisma.lead.findMany({
     where: updatePanelWhere(clientId, user.role === "CLIENT"),
     select: {
@@ -24,6 +26,7 @@ export async function GET(req: NextRequest) {
       name: true,
       phone: true,
       email: true,
+      sheetTab: true,
       stage: true,
       value: true,
       awaitingClientUpdate: true,
@@ -37,7 +40,7 @@ export async function GET(req: NextRequest) {
   });
 
   const rows = leads
-    .map(({ stageEvents, reminders, handoverAt, createdAt, awaitingClientUpdate, hiveStatusRaw, ...l }) => {
+    .map(({ stageEvents, reminders, handoverAt, createdAt, awaitingClientUpdate, hiveStatusRaw, sheetTab, ...l }) => {
       const first = (s: LeadStageValue) => stageEvents.find((e) => e.stage === s)?.at ?? null;
       const since = stageEvents.filter((e) => e.stage === l.stage).at(-1)?.at ?? null;
       const handover = [...stageEvents].reverse().find((e) => HANDOVER_STAGES.includes(e.stage))?.stage ?? null;
@@ -46,6 +49,7 @@ export async function GET(req: NextRequest) {
       const waitingSince = stepAnchor({ stage: l.stage, awaiting: awaitingClientUpdate, handoverAt, createdAt, bookedAt: first("CONSULT_BOOKED"), attendedAt: first("CONSULT_ATTENDED"), quoteAt: first("QUOTE_SENT"), stageSince: since });
       return {
         ...l,
+        type: leadTypeLabel(sheet, sheetTab), // type of work, for clients with several tabs
         value: l.value == null ? null : Number(l.value),
         awaiting: awaitingClientUpdate,
         // Which handover (live / attempted / text): the current stage, else the latest it had.

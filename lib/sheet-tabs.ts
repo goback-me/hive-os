@@ -12,6 +12,14 @@ export function sheetTabs(sheet: { sheetName: string; sheetNames?: string[] | nu
   return Array.from(new Set([sheet.sheetName, ...list].filter(Boolean)));
 }
 
+// The type of work a lead is for, as the client reads it: its tab's name
+// without a trailing "leads" ("Door Fixing LEADS" → "Door Fixing"). Null when
+// the client has just one tab — there's nothing to tell apart.
+export function leadTypeLabel(sheet: { sheetName: string; sheetNames?: string[] | null } | null | undefined, tab: string | null): string | null {
+  if (!sheet || !tab || sheetTabs(sheet).length < 2) return null;
+  return tab.replace(/[\s\-–—_|:]*\bleads\s*$/i, "").trim() || tab.trim();
+}
+
 type TabValues = { headers: string[]; rows: string[][]; cells: unknown[][] };
 
 export type CombinedValues = TabValues & {

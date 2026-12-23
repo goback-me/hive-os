@@ -1,6 +1,6 @@
 // Run: npx tsx lib/sheet-tabs.check.ts — throws on the first failure.
 import assert from "node:assert/strict";
-import { combineTabs, sheetTabs } from "./sheet-tabs";
+import { combineTabs, leadTypeLabel, sheetTabs } from "./sheet-tabs";
 import { _test, findLeadRow } from "./sheet-writeback";
 import { duplicateRows } from "./reconcile";
 
@@ -10,6 +10,16 @@ const values = (headers: string[], rows: string[][]) => ({ headers, rows, cells:
 assert.deepEqual(sheetTabs({ sheetName: "Leads", sheetNames: [] }), ["Leads"]);
 assert.deepEqual(sheetTabs({ sheetName: "Jan", sheetNames: ["Jan", "Feb", "Jan"] }), ["Jan", "Feb"]);
 assert.deepEqual(sheetTabs({ sheetName: "Feb", sheetNames: ["Jan", "Feb"] }), ["Feb", "Jan"]);
+
+// leadTypeLabel: the tab without "leads"; nothing for a one-tab client.
+const jobs = { sheetName: "Bathroom Renovation", sheetNames: ["Bathroom Renovation", "Door Fixing LEADS", "Leads", "LEAD STATUS"] };
+assert.equal(leadTypeLabel(jobs, "Door Fixing LEADS"), "Door Fixing");
+assert.equal(leadTypeLabel(jobs, "Doors - Leads"), "Doors");
+assert.equal(leadTypeLabel(jobs, "Bathroom Renovation"), "Bathroom Renovation");
+assert.equal(leadTypeLabel(jobs, "Leads"), "Leads");
+assert.equal(leadTypeLabel(jobs, "LEAD STATUS"), "LEAD STATUS");
+assert.equal(leadTypeLabel(jobs, null), null);
+assert.equal(leadTypeLabel({ sheetName: "Door Fixing LEADS", sheetNames: [] }, "Door Fixing LEADS"), null);
 
 // One tab comes back exactly as read.
 const one = combineTabs([{ tab: "Leads", values: values(["Name", "", "Email"], [["Amy", "x", "a@x.com"]]) }]);

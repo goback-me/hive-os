@@ -17,7 +17,8 @@ export const appUrl = () => process.env.APP_URL || process.env.NEXTAUTH_URL || "
 export const emailConfigured = () => !!(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
 
 // One item in the email's list — a lead and where it's at.
-export type EmailRow = { title: string; detail: string; days?: number; flag?: string };
+// `tag`: the type of work it's for (clients with several sheet tabs).
+export type EmailRow = { title: string; detail: string; days?: number; flag?: string; tag?: string };
 
 type ActionEmail = {
   to: string[];
@@ -68,7 +69,15 @@ function Template({ heading, intro, rows = [], button, href, footnote }: Pick<Ac
                 {rows.map((r, i) => (
                   <Row key={i} style={{ borderTop: i ? `1px solid ${C.line}` : undefined }}>
                     <Column style={{ padding: "12px 16px" }}>
-                      <Text style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ink, lineHeight: "20px" }}>{r.title}</Text>
+                      <Text style={{ margin: 0, fontSize: 15, fontWeight: 600, color: C.ink, lineHeight: "20px" }}>
+                        {r.title}
+                        {r.tag && (
+                          <>
+                            <span style={{ color: C.faint }}> · </span>
+                            <span style={{ background: "#E8F2FD", color: "#0058B0", borderRadius: 6, padding: "2px 8px", fontSize: 12, fontWeight: 700 }}>{r.tag}</span>
+                          </>
+                        )}
+                      </Text>
                       <Text style={{ margin: "2px 0 0", fontSize: 13, color: C.muted, lineHeight: "18px" }}>
                         {r.detail}
                         {r.flag && <span style={{ color: "#B91C1C", fontWeight: 600 }}> · {r.flag}</span>}

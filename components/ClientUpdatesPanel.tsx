@@ -9,6 +9,7 @@ type Row = {
   name: string | null;
   phone: string | null;
   email: string | null;
+  type: string | null; // type of work (its sheet tab) — clients with several tabs only
   stage: LeadStageValue;
   handoverType: LeadStageValue | null; // which handover (live / attempted / text)
   handoverAt: string | null;
@@ -198,6 +199,7 @@ function UpdateRow({ row, onSave, pinned = false, saved = false }: { row: Row; o
       <div className="min-w-0">
         <p className="text-sm font-medium flex items-center gap-2 truncate" style={{ color: "var(--text-primary)" }}>
           <LeadLink id={row.id} className="truncate hover:underline">{row.name || "Unnamed lead"}</LeadLink>
+          {row.type && <span className="px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0" style={{ background: "var(--surface)", border: "1px solid var(--primary)", color: "var(--primary)" }}>{row.type}</span>}
           {pinned && !saved && <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold shrink-0" style={{ background: "var(--primary)", color: "#fff" }}>From this email</span>}
         </p>
         <p className="text-[11px] truncate" style={{ color: "var(--text-muted)" }}>{[row.phone, row.email].filter(Boolean).join(" · ") || "No contact details"}</p>

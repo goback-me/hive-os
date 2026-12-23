@@ -6,6 +6,7 @@ import { sydneyDay, sydneyHour, weekStart } from "./sheet-parse";
 import { parseSlackEvents, queueSlack } from "./slack";
 import { ensureTask } from "./clickup";
 import { getClientCycle, type CycleStep } from "./buying-cycle";
+import { leadTypeLabel } from "./sheet-tabs";
 import { appUrl, emailConfigured, sendActionEmail, type EmailRow } from "./email";
 
 // "This lead needs your update". The daily cron (from 9am Sydney) reminds
@@ -117,6 +118,7 @@ type Candidate = {
   id: string;
   clientId: string;
   name: string | null;
+  sheetTab: string | null;
   stage: LeadStageValue;
   awaiting: boolean;
   staleInStage: boolean;
@@ -133,7 +135,7 @@ const stepOf = (c: Pick<Candidate, "awaiting" | "stage">): ReminderStep => (c.aw
 
 // When the lead's current step started: its milestone, else when it reached
 // the stage, else the opt-in date.
-export function stepAnchor(c: Omit<Candidate, "id" | "clientId" | "name" | "staleInStage" | "lastSent">): Date {
+export function stepAnchor(c: Omit<Candidate, "id" | "clientId" | "name" | "sheetTab" | "staleInStage" | "lastSent">): Date {
   const since = c.stageSince ?? c.createdAt;
   switch (stepOf(c)) {
     case "awaiting":
@@ -147,7 +149,7 @@ export function stepAnchor(c: Omit<Candidate, "id" | "clientId" | "name" | "stal
   }
 }
 
-function line(c: Candidate, anchor: Date, stale: boolean, now: Date) {
+function line(c: Candidate, anchor: Date, stale: boolean, now: Date, type: string | null) {
   const n = Math.max(0, Math.floor((now.getTime() - anchor.getTime()) / DAY));
   const d = `${n} day${n === 1 ? "" : "s"}`;
   const text = {
@@ -156,11 +158,11 @@ function line(c: Candidate, anchor: Date, stale: boolean, now: Date) {
     CONSULT_ATTENDED: `consult attended ${d} ago — has a quote gone out?`,
     QUOTE_SENT: `quoted ${d} ago — won or lost?`,
   }[stepOf(c)];
-  return `• ${c.name || "Unnamed lead"} — ${text}${stale ? " Likely lost? Close it out." : ""}`;
+  return `• ${c.name || "Unnamed lead"}${type ? ` (${type})` : ""} — ${text}${stale ? " Likely lost? Close it out." : ""}`;
 }
 
 // The same lead as a row in the email's list.
-function emailRow(c: Candidate, anchor: Date, stale: boolean, now: Date): EmailRow {
+function emailRow(c: Candidate, anchor: Date, stale: boolean, now: Date, type: string | null): EmailRow {
   const days = Math.max(0, Math.floor((now.getTime() - anchor.getTime()) / DAY));
   const detail = {
     awaiting: `${handoverLabel(c.stage)} — what happened next?`,
@@ -168,7 +170,16 @@ function emailRow(c: Candidate, anchor: Date, stale: boolean, now: Date): EmailR
     CONSULT_ATTENDED: "Consult done — has a quote gone out?",
     QUOTE_SENT: "Quote sent — won or lost?",
   }[stepOf(c)];
-  return { title: c.name || "Unnamed lead", detail, days, flag: stale ? "likely lost?" : undefined };
+  return { title: c.name || "Unnamed lead", detail, days, flag: stale ? "likely lost?" : undefined, tag: type ?? undefined };
+}
+
+// Leads of the same type together (types in order of their longest-waiting
+// lead), and " (3 Door Fixing, 1 Bathroom Renovation)" for the subject.
+export function byType<T>(leads: T[], typeOf: (l: T) => string | null): { leads: T[]; summary: string } {
+  const groups = new Map<string | null, T[]>();
+  for (const l of leads) groups.set(typeOf(l), [...(groups.get(typeOf(l)) ?? []), l]);
+  const named = Array.from(groups).filter(([t]) => t);
+  return { leads: Array.from(groups.values()).flat(), summary: named.length ? ` (${named.map(([t, ls]) => `${ls.length} ${t}`).join(", ")})` : "" };
 }
 
 export async function raiseReminders(now = new Date()) {
@@ -177,7 +188,7 @@ export async function raiseReminders(now = new Date()) {
   // ponytail: lastSent is the latest reminder for this step ever — a lead
   // that leaves a step and comes back months later resumes its old cadence.
   const candidates = await prisma.$queryRaw<Candidate[]>`
-    SELECT l.id, l."clientId", l.name, l.stage, l."awaitingClientUpdate" AS awaiting, l."staleInStage", l."handoverAt", l."createdAt",
+    SELECT l.id, l."clientId", l.name, l."sheetTab", l.stage, l."awaitingClientUpdate" AS awaiting, l."staleInStage", l."handoverAt", l."createdAt",
       ${milestoneSql("CONSULT_BOOKED")} AS "bookedAt",
       ${milestoneSql("CONSULT_ATTENDED")} AS "attendedAt",
       ${milestoneSql("QUOTE_SENT")} AS "quoteAt",
@@ -222,11 +233,13 @@ export async function raiseReminders(now = new Date()) {
   for (const clientId of dueClients) {
     const client = await prisma.client.findUnique({
       where: { id: clientId },
-      select: { name: true, slug: true, email: true, slackChannelId: true, slackEvents: true, users: { where: { role: "CLIENT" }, select: { email: true } }, accountManager: { select: { email: true } } },
+      select: { name: true, slug: true, email: true, slackChannelId: true, slackEvents: true, clientSheet: { select: { sheetName: true, sheetNames: true } }, users: { where: { role: "CLIENT" }, select: { email: true } }, accountManager: { select: { email: true } } },
     });
     if (!client) continue;
-    const mine = planned.filter((p) => p.c.clientId === clientId && p.outstanding).sort((a, b) => a.anchor.getTime() - b.anchor.getTime());
-    const lines = mine.map((p) => line(p.c, p.anchor, p.stale, now));
+    // Which type of work each lead is for — so they can pass it to the right person.
+    const typeOf = (p: (typeof planned)[number]) => leadTypeLabel(client.clientSheet, p.c.sheetTab);
+    const mine = byType(planned.filter((p) => p.c.clientId === clientId && p.outstanding).sort((a, b) => a.anchor.getTime() - b.anchor.getTime()), typeOf).leads;
+    const lines = mine.map((p) => line(p.c, p.anchor, p.stale, now, typeOf(p)));
     const path = `/clients/${client.slug}/updates`;
     const link = `${appUrl()}${path}`;
     const n = `${mine.length} lead${mine.length === 1 ? "" : "s"}`;
@@ -243,7 +256,7 @@ export async function raiseReminders(now = new Date()) {
     const email = async (ps: typeof mine, mail: Omit<Parameters<typeof sendActionEmail>[0], "clientId" | "refIds" | "rows">) => {
       if (!emailConfigured() || !ps.length || (await sentThisWeek(mail.type))) return;
       try {
-        if (await sendActionEmail({ ...mail, clientId, refIds: ps.map((p) => p.c.id), rows: ps.map((p) => emailRow(p.c, p.anchor, p.stale, now)) })) {
+        if (await sendActionEmail({ ...mail, clientId, refIds: ps.map((p) => p.c.id), rows: ps.map((p) => emailRow(p.c, p.anchor, p.stale, now, typeOf(p))) })) {
           emailed++;
           await prisma.leadReminder.updateMany({ where: { clientId, leadId: { in: ps.map((p) => p.c.id) }, emailedAt: null }, data: { emailedAt: now } });
         }
@@ -256,7 +269,7 @@ export async function raiseReminders(now = new Date()) {
       to: client.users.length ? client.users.map((u) => u.email) : client.email ? [client.email] : [],
       type: "client_update",
       path,
-      subject: `${client.name}: ${count(waiting)} waiting on your update`,
+      subject: `${client.name}: ${count(waiting)} waiting on your update${byType(waiting, typeOf).summary}`,
       heading: `${count(waiting)} ${waiting.length === 1 ? "is" : "are"} waiting on your update`,
       intro: `Hi ${client.name} — we handed these leads over to you. Let us know what happened with each one so we can keep your results accurate. It takes a few seconds per lead.`,
       footnote: "You're getting this because Hive Social passes leads to you and tracks how they turn out in Hive HQ.",
@@ -266,7 +279,7 @@ export async function raiseReminders(now = new Date()) {
       to: Array.from(new Set([client.accountManager?.email, ...admins].filter((e): e is string => !!e))),
       type: "team_followup",
       path: `/clients/${client.slug}?tab=leads`,
-      subject: `[${client.name}] ${count(followUps)} to follow up`,
+      subject: `[${client.name}] ${count(followUps)} to follow up${byType(followUps, typeOf).summary}`,
       heading: `${count(followUps)} at ${client.name} need a follow-up`,
       intro: "The client already updated these leads, and it's now past when the next step usually happens. Check with them (or on your call) and set what happened. The client isn't emailed about these.",
       footnote: `You're getting this as ${client.name}'s account manager or an admin in Hive HQ.`,
