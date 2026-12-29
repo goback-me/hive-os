@@ -13,6 +13,7 @@ import { archiveMetaInsights } from "@/lib/meta-archive";
 import { archiveMetaAds, saveAdImages } from "@/lib/meta-ad-archive";
 import { sendStageEvents } from "@/lib/meta-capi";
 import { googleAdsConfigured, syncGoogleAds } from "@/lib/google-ads";
+import { runSwarmJobs } from "@/lib/swarm";
 
 // Called by the VPS crontab every 5 min (see DEPLOYMENT.md). Public in middleware.ts —
 // the x-cron-secret header is the only auth. Lead sheets sync on their own
@@ -125,5 +126,9 @@ export async function GET(req: NextRequest) {
   const daily = await runDailyJobs().catch((err) => ({ error: err instanceof Error ? err.message : String(err) }));
   const slack = await deliverSlackPosts().catch((err) => ({ error: err instanceof Error ? err.message : String(err) }));
 
-  return NextResponse.json({ frozen, metaArchive, metaAds, adImages, metaStages, googleAds, writeBack, cycles, reminders, meetings, daily, slack });
+  // SWARRM accounts still being set up, and each client's daily funnel test.
+  // Last, so a slow client page never holds up the posts and reminders above.
+  const swarm = await runSwarmJobs().catch((err) => ({ error: err instanceof Error ? err.message : String(err) }));
+
+  return NextResponse.json({ frozen, metaArchive, metaAds, adImages, metaStages, googleAds, writeBack, cycles, reminders, meetings, daily, slack, swarm });
 }

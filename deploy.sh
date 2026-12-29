@@ -45,7 +45,7 @@ if grep -qE "^RESEND_API_KEY=.+" .env && ! grep -qE "^ACTION_TOKEN_SECRET=.+" .e
   exit 1
 fi
 # Optional — each feature just stays off without its setting.
-for v in RESEND_API_KEY EMAIL_FROM ANTHROPIC_API_KEY SLACK_BOT_TOKEN SLACK_ADMIN_CHANNEL CLERK_WEBHOOK_SECRET; do
+for v in RESEND_API_KEY EMAIL_FROM ANTHROPIC_API_KEY SLACK_BOT_TOKEN SLACK_ADMIN_CHANNEL CLERK_WEBHOOK_SECRET HIVE_API_KEY; do
   grep -qE "^$v=.+" .env || echo "  note: $v isn't set — that feature stays off"
 done
 
