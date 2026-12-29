@@ -300,6 +300,21 @@ Every task title starts with **[Client name]**. The description opens with
 
 ---
 
+## Website and funnel tracking (SWARRM)
+
+Each client page has a **Tracking** tab: add a funnel, copy its codes, test it,
+see what people do on it. The team can also follow one person from ad to sale.
+
+- A new client gets a SWARRM account when they're created. If SWARRM can't be
+  reached, the client is still created and it's tried again every half hour.
+- A client from before this, or one SWARRM already tracks, is set up once by a
+  coach on the Tracking tab. If SWARRM knows the business, it asks first.
+- The 5-minute cron tests every client's funnels once a day. If something that
+  worked has stopped, the tab shows a "Check" badge and what stopped.
+- Client logins see the tab once their account is ready. Hide it per client
+  with the same tab switches as the others.
+- Needs `HIVE_API_KEY` in `.env`, the same value as on the SWARRM server.
+
 ## Running it day to day
 
 | Task | Command (on the VPS, in `/opt/hive-os`) |

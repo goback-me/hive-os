@@ -22,6 +22,7 @@ import { NOT_HELD_REASONS, WEEKDAYS, applySlotChange, dropFutureCalls, callDateL
 import { createClientFolder, ensureTask } from "@/lib/clickup";
 import { AUTOMATIONS } from "@/lib/automations";
 import { sydneyLocalToDate } from "@/lib/sheet-parse";
+import { ensureSwarmAccount } from "@/lib/swarm";
 
 function slugify(name: string) {
   return name
@@ -1018,7 +1019,7 @@ export type CreateClientState = { error: string } | { slug: string } | null;
 // (AddClientModal, used both on /clients and in Settings) show a real error
 // message via useFormState instead of the request just failing silently.
 export async function createClient(_prev: CreateClientState, formData: FormData): Promise<CreateClientState> {
-  await requireCoach();
+  const me = await requireCoach();
   const name = String(formData.get("name") || "").trim();
   const description = String(formData.get("description") || "").trim();
   const scope = String(formData.get("scope") || "").trim();
@@ -1102,6 +1103,9 @@ export async function createClient(_prev: CreateClientState, formData: FormData)
       }
     }
     await runHealthChecks(client.id).catch(() => {});
+    // Their SWARRM record (Tracking tab). A failure never stops the client
+    // being created: it shows on the tab and the cron tries again.
+    await ensureSwarmAccount(client.id, `user:${me.clerkId}`).catch((e) => console.error("SWARRM account failed:", e));
 
     revalidatePath("/clients");
     revalidatePath("/settings");

@@ -1206,6 +1206,21 @@ model Client {
   reconciliations SyncReconciliation[]
   clientSheet    ClientSheet?
   referralLink   ReferralLink?
+  swarmAccount   SwarmAccount?
+}
+
+// A client's own SWARRM record (lib/swarm.ts), made with the client. Their
+// funnels live in SWARRM, not here.
+model SwarmAccount {
+  clientId  String    @id
+  client    Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  swarmId   String?   @unique // cl_…; null while it's being set up
+  problem   String? // why it isn't ready: name_taken waits for a coach, anything else is retried
+  message   String?
+  triedAt   DateTime?
+  readyAt   DateTime?
+  testedDay String? // the last day the daily funnel test ran (Sydney)
+  broken    String[]  @default([]) // what that test found had stopped working
 }
 
 // A coach's weekly status update for a client — shown on the client's

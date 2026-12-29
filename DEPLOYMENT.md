@@ -82,6 +82,7 @@ comments). `deploy.sh` won't proceed while the placeholder password is there.
 | `SLACK_CLIENT_ID` / `SLACK_CLIENT_SECRET` | Optional | api.slack.com → your app → Basic Information. Under OAuth & Permissions add bot scopes `chat:write` + `chat:write.public` and redirect URL `https://<your domain>/api/slack/callback`, then use **Add to Slack** in Settings → Integrations |
 | `SLACK_BOT_TOKEN` | Optional | Fallback when Slack isn't connected in Settings: a bot token with `chat:write`, invited to every client channel and the admin channel |
 | `SLACK_ADMIN_CHANNEL` | Optional | Default main channel ID (Monday weekly summary, missed calls, referrals) — Settings → Automations overrides it |
+| `HIVE_API_KEY` | Optional | SWARRM, for each client's Tracking tab. The same value as `HIVE_API_KEY` on the SWARRM server, 32+ characters. Blank = the tab says tracking isn't connected |
 
 **ClickUp** isn't an env var: an admin enters the API key + Team ID in the
 app under Settings → Integrations, then picks each client's list on its page.

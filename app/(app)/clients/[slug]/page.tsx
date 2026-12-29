@@ -84,6 +84,7 @@ import { updatePanelWhere } from "@/lib/reminders";
 import IntegrationsCard from "@/components/IntegrationsCard";
 import { parseSlackEvents } from "@/lib/slack";
 import { reportsOnHold } from "@/lib/report-hold";
+import TrackingPanel from "@/components/TrackingPanel";
 
 // Forces this page to render fresh on every single request — no static
 // caching, no ISR.
@@ -179,7 +180,8 @@ export default async function ClientDetailPage({ params }: { params: { slug: str
 
   // Weekly status tab: logged calls (internal fields only for the team —
   // getStatusCalls), the old weekly updates as history, and who's seen it.
-  const [contacts, weeklyUpdates, statusCalls, me, clientViews, nextCall] = await Promise.all([
+  const [swarm, contacts, weeklyUpdates, statusCalls, me, clientViews, nextCall] = await Promise.all([
+    prisma.swarmAccount.findUnique({ where: { clientId: client.id } }),
     isCoach ? prisma.contactLog.findMany({ where: { clientId: client.id }, orderBy: { contactedAt: "desc" }, take: 10 }) : Promise.resolve([]),
     prisma.weeklyUpdate.findMany({ where: { clientId: client.id }, orderBy: { weekOf: "desc" }, take: 12 }),
     getStatusCalls(client.id, viewer.role),
@@ -575,6 +577,15 @@ export default async function ClientDetailPage({ params }: { params: { slug: str
           // Gameplan tab removed for now — the Drive folder is the header button.
           { key: "playbooks", label: "Playbooks", content: playbooksContent },
           { key: "ads", label: "Ads", content: adsContent },
+          // SWARRM (lib/swarm.ts). A client's login gets it once their account is ready.
+          ...(isTeam || swarm?.swarmId
+            ? [{
+                key: "tracking",
+                label: "Tracking",
+                badge: isTeam && swarm?.broken.length ? "Check" : undefined,
+                content: <TrackingPanel clientId={client.id} clientName={client.name} isTeam={isTeam} canSetUp={isCoach} account={{ swarmId: swarm?.swarmId ?? null, problem: swarm?.problem ?? null, message: swarm?.message ?? null, broken: isTeam ? swarm?.broken ?? [] : [] }} />,
+              }]
+            : []),
           { key: "awards", label: "Awards", content: awardsContent },
           { key: "referrals", label: "Referrals", content: referralsContent },
           // A CLIENT login doesn't get the tabs the team switched off (Client view settings).

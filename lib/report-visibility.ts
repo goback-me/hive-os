@@ -43,6 +43,7 @@ export const CLIENT_TABS = [
   { key: "growth", label: "Growth" },
   { key: "playbooks", label: "Playbooks" },
   { key: "ads", label: "Ads" },
+  { key: "tracking", label: "Tracking" },
   { key: "awards", label: "Awards" },
   { key: "referrals", label: "Referrals" },
 ] as const;
